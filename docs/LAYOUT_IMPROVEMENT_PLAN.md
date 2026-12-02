@@ -343,6 +343,76 @@
 
 This document captures the layout direction for the MCP ArchiMate server. It is intentionally detailed so future Codex sessions can resume the work after context compaction without rediscovering the same facts.
 
+> **Router comparison (2026-12-02, pyArchimate 2.3.0, ARC-065.05).** The MCP
+> router (`route_or_simplify_connections`, the `auto_layout_view` epilogue)
+> against upstream `auto_route` (`auto_route_view`), each run on the **same**
+> placement: `auto_layout_view` lays the view out, all bendpoints are cleared,
+> then each router routes it. Median of 5 runs. Drawn polylines include the end
+> stubs; "centre" draws a stub from the node centre to the first bendpoint (a
+> chopbox anchor, and how Archi draws a connection with no bendpoints), "proj"
+> projects it perpendicularly onto the node edge (pyArchimate's SVG renderer, and
+> Archi's orthogonal anchor). Interior = drawn segments entering a leaf node
+> that is not the connection's own endpoint or an ancestor of one.
+>
+> | View | Router | Interior | Crossings | Collinear overlaps | Non-orth (centre / proj) | Bendpoints | Routing time |
+> | --- | --- | --- | --- | --- | --- | --- | --- |
+> | rich fixture, 15 nodes / 11 conns | MCP | 10 | 0 | 23 | 0 / 0 | 9 | 0.6 ms |
+> | | upstream | **0** | 5 | 6 | 10 / 0 | 39 | 13.9 ms |
+> | corridor, 27 / 28 | MCP | 12 | 43 | 54 | 2 / 0 | 70 | 74 ms |
+> | | upstream | **0** | 46 | **1** | 26 / 0 | 115 | 105 ms |
+> | chain 43 / 42 | MCP | 72 | 29 | 108 | 2 / 0 | 70 | 16 ms |
+> | | upstream | **0** | 61 | 21 | 8 / 0 | 187 | 76 ms |
+> | chain 120 / 119 (past dense gate) | MCP | 747 | 273 | 516 | 52 / 52 | 0 | 0.0 ms |
+> | | upstream | **0** | 681 | 103 | 66 / 0 | 655 | 2,261 ms |
+> | two-layer banded, 4 / 1 | both | 0 | 0 | 0 | 0 / 0 | 0 vs 2 | <1 ms |
+>
+> Upstream skipped no connection on any fixture. Its warnings were all "node
+> clearance relaxed to 0" or "orthogonal fallback applied", none "still crosses
+> a node".
+>
+> Reading it:
+>
+> - **Through-node lines are the MCP router's biggest weakness.** Its interior
+>   hits come almost entirely from connections it leaves *without* bendpoints:
+>   22 of 42 in chain 43, all 119 past the dense gate (by design: the gate strips
+>   bendpoints). Archi draws such a connection straight from centre to centre,
+>   through whatever lies between. pyArchimate's SVG renderer orthogonalizes a
+>   bendpoint-less connection instead, so **the SVG hides this defect**; only
+>   Archi shows it. Upstream routes every connection and never crossed a node
+>   interior on any fixture.
+> - **Upstream separates corridors far better**: 1 vs 54 collinear overlaps on
+>   the corridor fixture, 21 vs 108 on chain 43.
+> - **Upstream draws more connection-to-connection crossings** (61 vs 29 on chain
+>   43) and uses 2–4x the bendpoints, i.e. longer, busier routes.
+> - **Diagonal stubs depend on Archi's anchor.** Upstream deliberately ends a
+>   route off the node centre, inside the node's span, and relies on an
+>   orthogonal anchor to project it. Under that model it has zero diagonal
+>   segments; with a chopbox anchor (centre) it has 8–26 per view.
+> - **Upstream is slower, badly so past the dense gate**: 5x on chain 43 and
+>   2.3 s against effectively 0 at 120 nodes, where the MCP router deliberately
+>   gives up on routing.
+>
+> **Verdict (2026-12-02, human review in Archi with orthogonal anchors):
+> switch.** `auto_layout_view` now routes with upstream `auto_route`, through the
+> same wrapper as `auto_route_view`, and the MCP router was removed (decision-011,
+> ARC-065.07). Every section of this document describing clearance-aware anchors,
+> collinear separation guards, the dogleg fallback or the dense-view gate is
+> history from here on.
+>
+> Cost accepted with it — upstream routing time on the chain and random-dense
+> fixtures after an `internal` layout:
+>
+> | View | Routing time | Interior hits |
+> | --- | --- | --- |
+> | 60 nodes / 90 connections | 0.9 s | 0 |
+> | 100 / 200 | 5.2 s | 22 |
+> | chain 200 / 199 | 9.9 s | 11 |
+> | chain 300 / 299 | 26.1 s | 24 |
+>
+> End to end, `auto_layout_view` on the chain fixtures: 43 nodes 77 ms
+> (`internal`) vs 115 ms (`pyarchimate`); 200 nodes 9.9 s vs 3.1 s. Large-view
+> routing time is the open follow-up (ARC-065.08).
+
 ## Current Problem Statement
 
 Generated Archi-native `.archimate` files can open correctly in Archi but still be difficult to read. The specific regression sample is `sample-ecommerce-purchase-payment-flow.archimate`. Its screenshots show heavy horizontal line bands, diagonal crossings, labels overlapping relationship routes, and Grouping nodes that do not clearly communicate containment.

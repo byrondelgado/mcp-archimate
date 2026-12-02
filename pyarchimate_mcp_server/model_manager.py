@@ -1736,7 +1736,7 @@ class ArchimateModelManager:
 
             if auto_layout and coverage_view is not None:
                 self._layout_coverage_view_pairs(coverage_view)
-                self._route_or_simplify_connections(coverage_view)
+                self._route_view_connections(coverage_view)
 
             final_used_relationship_ids = self._relationship_ids_used_in_views()
             remaining_unused_relationship_ids = [
@@ -2064,13 +2064,15 @@ class ArchimateModelManager:
         # briefly moved them.
         layout.restore_note_positions(view, pinned_notes)
 
-        # Shared epilogue — MCP routing runs under both engines. It
-        # consumes only final node geometry, and it clears bendpoints
-        # before re-routing, so placement can never strand a waypoint.
-        self._route_or_simplify_connections(view)
+        # Shared epilogue — routing runs under both engines, with the same
+        # upstream router `auto_route_view` uses (decision-011). It consumes
+        # only final node geometry, and it clears bendpoints before
+        # re-routing, so placement can never strand a waypoint.
+        routing_outcome = self._route_view_connections(view)
         detail = self.map_view_to_detail(view)
         detail.layer_bands_created = band_outcome["created"]
         detail.layer_bands_reason = band_outcome["reason"]
+        detail.routing = routing_outcome
         return detail
 
     def auto_layout_all_views(
@@ -3146,11 +3148,8 @@ class ArchimateModelManager:
     def _connection_label_text(self, connection: Any) -> str | None:
         return layout.connection_label_text(connection)
 
-    def _route_or_simplify_connections(self, view: PyArchimateView) -> None:
-        layout.route_or_simplify_connections(view)
-
-    def _route_connections_around_nodes(self, view: PyArchimateView) -> None:
-        layout.route_connections_around_nodes(view)
+    def _route_view_connections(self, view: PyArchimateView) -> dict[str, Any]:
+        return layout.route_view_connections(view)
 
     def _is_coverage_view(
         self,
@@ -3286,7 +3285,7 @@ class ArchimateModelManager:
 
         if coverage_view is not None:
             self._layout_coverage_view_pairs(coverage_view)
-            self._route_or_simplify_connections(coverage_view)
+            self._route_view_connections(coverage_view)
 
         return {
             "coverage_view_id": getattr(coverage_view, "uuid", None),
@@ -3554,9 +3553,9 @@ class ArchimateModelManager:
         caller cannot see the diagram, so the only honest option is to
         refuse before touching any coordinate.
 
-        Overlaps would also break routing: an anchor landing inside a
-        neighbour makes the corridor search fail, silently degrading
-        every connection to a dogleg.
+        Overlaps would also break routing: the router cannot draw a
+        clean path out of a node buried in a neighbour, and degrades
+        those connections to compromise routes.
         """
         protruding = layout.protruding_nodes_for_pyarchimate(view)
         if not protruding:

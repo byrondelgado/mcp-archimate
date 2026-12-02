@@ -1,4 +1,5 @@
 import asyncio
+from itertools import pairwise
 
 from lxml import etree
 
@@ -219,12 +220,20 @@ def test_rendered_svg_carries_layout_engine_bendpoints(tmp_path, monkeypatch):
 
     asyncio.run(view_tools.render_view_to_svg_file(view.uuid, str(target)))
 
+    def nested(connection):
+        # The renderer hides a connection from a node to its own nested
+        # child (Grouping containment), so its bendpoints are never drawn.
+        return connection.target.parent is connection.source or (
+            connection.source.parent is connection.target
+        )
+
     bendpoints = {
         (float(point.x), float(point.y))
         for connection in view.conns
+        if not nested(connection)
         for point in connection.bendpoints
     }
-    assert bendpoints, "obstacle-map routing should bend some connections"
+    assert bendpoints, "routing should bend some connections"
 
     intermediate_vertices = set()
     for polyline in _svg_root(target).iter(f"{SVG_NS}polyline"):
@@ -673,3 +682,81 @@ def test_auto_route_view_tool_rejects_a_bad_detail_before_routing(monkeypatch):
         connection.uuid: [(p.x, p.y) for p in connection.bendpoints]
         for connection in view.conns
     } == before
+
+
+def test_auto_layout_view_summary_reports_the_routing_outcome(monkeypatch):
+    manager, view = _build_shared_corridor_model(stacks=2)
+    monkeypatch.setattr(view_tools, "_model_manager", lambda: manager)
+
+    summary = asyncio.run(view_tools.auto_layout_view(view.uuid))
+    full = asyncio.run(view_tools.auto_layout_view(view.uuid, detail="full"))
+
+    routing = summary["data"]["routing"]
+    assert routing["router"] == "pyarchimate"
+    assert routing["error"] is None
+    assert routing["connection_count"] == len(view.conns)
+    assert routing["routed_count"] == len(view.conns)
+    assert routing["skipped_connection_ids"] == []
+    assert isinstance(routing["warning_count"], int)
+    assert "warnings" not in routing
+    assert len(full["data"]["routing"]["routed_connection_ids"]) == len(view.conns)
+    assert isinstance(full["data"]["routing"]["warnings"], list)
+
+
+def test_auto_layout_view_keeps_the_placement_when_routing_fails(monkeypatch):
+    """A router failure is reported, not raised: placement is worth keeping."""
+    from pyArchimate.view.layout import LayoutResult
+
+    from pyarchimate_mcp_server import layout as layout_module
+
+    manager, view = _build_shared_corridor_model(stacks=2)
+    monkeypatch.setattr(view_tools, "_model_manager", lambda: manager)
+
+    def fail(route_view, _config):
+        route_view.conns[0].add_bendpoint(layout_module.Point(5.0, 5.0))
+        return LayoutResult(
+            success=False,
+            view_id=route_view.uuid,
+            algorithm_used="auto_route",
+            elements_processed=0,
+            connections_processed=0,
+            layout_time_ms=0.0,
+            error_message="boom",
+        )
+
+    monkeypatch.setattr(layout_module, "auto_route", fail)
+
+    response = asyncio.run(view_tools.auto_layout_view(view.uuid))
+
+    assert response["status"] == "success"
+    assert "routing failed" in response["message"]
+    routing = response["data"]["routing"]
+    assert "boom" in routing["error"]
+    assert routing["routed_count"] == 0
+    assert sorted(routing["skipped_connection_ids"]) == sorted(
+        connection.uuid for connection in view.conns
+    )
+    # Straight lines, not a half-written route.
+    assert all(not connection.bendpoints for connection in view.conns)
+
+
+def test_coverage_view_keeps_straight_lines():
+    """The coverage view is validator scaffolding, not a diagram to read."""
+    from pyarchimate_mcp_server import layout as layout_module
+
+    manager = ArchimateModelManager()
+    manager.create_new_model("Coverage Routing Test")
+    elements = [
+        manager.add_archimate_element(f"Component {index}", "ApplicationComponent")
+        for index in range(4)
+    ]
+    for source, target in pairwise(elements):
+        manager.add_archimate_relationship(source.uuid, target.uuid, "Flow")
+
+    manager.ensure_all_relationships_in_views()
+
+    coverage = next(
+        view for view in manager.list_views() if layout_module.is_coverage_view(view)
+    )
+    assert coverage.conns
+    assert all(not connection.bendpoints for connection in coverage.conns)

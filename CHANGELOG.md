@@ -17,8 +17,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   replaces the bendpoints of every connection it routes; a connection
   pyArchimate cannot route keeps its bendpoints and is listed in
   `skipped_connection_ids`. Notes stay put and are routed around. On a router
-  failure the view is restored exactly. `auto_layout_view` is unchanged and
-  still uses the MCP's own router. The tool count is now 46.
+  failure the view is restored exactly. The tool count is now 46.
+- **`auto_layout_view` reports its routing outcome** in a new `routing` field
+  (both detail levels): router, routed count (ids under `detail="full"`),
+  `skipped_connection_ids`, warning count (the warnings themselves under
+  `full`) and `error`.
+
+### Changed
+
+- **`auto_layout_view` routes connections with pyArchimate's router**, the same
+  one `auto_route_view` uses, instead of the MCP's own. Compared on identical
+  placements, it never drew a line through a node on any test view (the old
+  router did so 10 to 747 times, mostly via connections it left straight) and
+  stacks far fewer connections in one corridor. Routes end off the node centre
+  and rely on Archi's **orthogonal anchor** connection setting to meet the node
+  edge squarely; with Archi's default chopbox anchor the last stretch is drawn
+  diagonally.
+- **Dense views are routed too.** They used to keep straight lines, which Archi
+  drew straight through nodes. Their labels are still simplified. The generated
+  coverage view still keeps straight lines.
+- **A routing failure no longer fails the layout.** The node placement is kept,
+  connections are left straight, and the reason is in `routing.error` and the
+  message.
+
+### Known limitations
+
+- **Routing large views is slow**: about 1 s at 60 nodes / 90 connections,
+  10 s at 200 nodes and 26 s at 300 nodes, growing faster than the view. Large
+  generated views may approach client timeouts.
+- **A Grouping's connections to its own nested members are now routed**, where
+  the old router left them straight. pyArchimate's SVG rendering hides them;
+  Archi may draw them.
 
 ## [0.8.0] - 2026-07-28
 

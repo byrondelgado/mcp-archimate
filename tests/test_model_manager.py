@@ -1,6 +1,5 @@
 import json
 from itertools import pairwise
-from types import SimpleNamespace
 
 import pytest
 from lxml import etree
@@ -648,18 +647,6 @@ def _collinear_overlaps(polylines):
     return overlaps
 
 
-def _overlap_span_total(polylines):
-    return sum(abs(length) for length in _collinear_overlaps(polylines))
-
-
-def _non_orthogonal_count(polylines):
-    return sum(
-        1
-        for _index, first, second in _segments(polylines)
-        if abs(first[0] - second[0]) >= 1 and abs(first[1] - second[1]) >= 1
-    )
-
-
 def _node_interior_crossings(view, polylines):
     rectangles = [
         (node.x + 2, node.y + 2, node.x + node.w - 2, node.y + node.h - 2)
@@ -687,13 +674,6 @@ def _node_interior_crossings(view, polylines):
 def _bendpoint_polylines(view):
     return [
         [(float(point.x), float(point.y)) for point in connection.get_all_bendpoints()]
-        for connection in sorted(view.conns, key=lambda conn: conn.uuid)
-    ]
-
-
-def _drawn_polylines(view):
-    return [
-        _polyline(connection)
         for connection in sorted(view.conns, key=lambda conn: conn.uuid)
     ]
 
@@ -744,285 +724,35 @@ def _build_shared_corridor_model(stacks=6):
     return manager, view
 
 
-def test_auto_layout_separates_connections_sharing_a_corridor(monkeypatch):
+def test_auto_layout_routes_with_the_same_router_as_auto_route_view():
+    """One routing routine: the layout epilogue and the tool draw identically."""
+    manager, view = _build_shared_corridor_model()
+    detail = manager.auto_layout_view(view.uuid)
+    laid_out = _bendpoint_snapshot(view)
+
+    assert detail.routing["router"] == "pyarchimate"
+    assert detail.routing["error"] is None
+    assert detail.routing["skipped_connection_ids"] == []
+    assert sorted(detail.routing["routed_connection_ids"]) == sorted(laid_out)
+
+    manager.auto_route_view(view.uuid)
+
+    assert _bendpoint_snapshot(view) == laid_out
+
+
+def test_auto_layout_routes_shared_corridors_apart_and_around_nodes():
+    """The measured reasons for switching routers (decision-011)."""
     manager, view = _build_shared_corridor_model()
     manager.auto_layout_view(view.uuid)
-    assert not layout_module.should_simplify_connection_routing(view), (
-        "fixture must be routed, otherwise the separation pass never runs"
-    )
 
-    separated = _bendpoint_polylines(view)
-    separated_drawn = _drawn_polylines(view)
-    separated_crossings = _node_interior_crossings(view, separated)
-
-    # Re-route the exact same geometry with the separation pass disabled, so
-    # before and after differ only by that pass.
-    monkeypatch.setattr(
-        layout_module,
-        "separate_collinear_connection_segments",
-        lambda routed, *_args: [list(path) for _connection, path in routed],
-    )
-    layout_module.route_or_simplify_connections(view)
-    plain = _bendpoint_polylines(view)
-
-    assert len(_collinear_overlaps(plain)) >= 10, (  # noqa: PLR2004
-        "fixture must actually crowd its corridors"
-    )
-    # Benefit: connections stop being drawn on top of each other.
-    assert len(_collinear_overlaps(separated)) * 2 <= len(_collinear_overlaps(plain))
-    assert _overlap_span_total(separated) < _overlap_span_total(plain)
-    # No regression: same routes, same orthogonality, same node clearance.
-    assert [len(path) for path in separated] == [len(path) for path in plain]
-    assert _non_orthogonal_count(separated_drawn) == _non_orthogonal_count(
-        _drawn_polylines(view),
-    )
-    assert separated_crossings <= _node_interior_crossings(view, plain)
+    routes = _bendpoint_polylines(view)
+    assert _node_interior_crossings(view, routes) == 0
+    # The MCP router left 54 collinear overlaps on this fixture.
+    assert len(_collinear_overlaps(routes)) <= 5  # noqa: PLR2004
 
 
-def _fake_node(x, y, width=160, height=80):
-    return SimpleNamespace(x=x, y=y, w=width, h=height)
-
-
-def _fake_connection(source, target):
-    return SimpleNamespace(source=source, target=target)
-
-
-def _obstacle_map(rectangles, resolution=10.0):
-    return layout_module.ObstacleMap(
-        rectangles,
-        resolution=resolution,
-        config=layout_module.RoutingConfig(),
-    )
-
-
-def _points(pairs):
-    return [layout_module.Point(float(x), float(y)) for x, y in pairs]
-
-
-def _coordinates(path):
-    return [(point.x, point.y) for point in path]
-
-
-def _shared_corridor_pair():
-    """Two horizontal segments sharing the corridor at y=300."""
-    first = _points([(100, 400), (100, 300), (500, 300), (500, 400)])
-    second = _points([(150, 200), (150, 300), (450, 300), (450, 200)])
-    routed = [
-        (_fake_connection(_fake_node(20, 360), _fake_node(420, 360)), first),
-        (_fake_connection(_fake_node(70, 160), _fake_node(370, 160)), second),
-    ]
-    return first, second, routed
-
-
-def test_collinear_separation_steers_around_a_node_interior():
-    # Spreading the pair pushes one segment down into a node whose
-    # interior starts at y=301.
-    blocker = layout_module.Rectangle(200.0, 301.0, 160.0, 80.0)
-    first, second, routed = _shared_corridor_pair()
-
-    unguarded = layout_module.displace_collinear_segments(
-        [list(first), list(second)],
-        layout_module.COLLINEAR_SEPARATION_GAP,
-    )
-    assert any(
-        layout_module.segment_enters_rectangle(path[1], path[2], blocker)
-        for path in unguarded
-    ), "without obstacles the helper pushes a segment into the node"
-
-    separated = layout_module.separate_collinear_connection_segments(
-        routed,
-        _obstacle_map([blocker]),
-        layout_module.RoutingConfig(),
-        [blocker],
-    )
-
-    assert not any(
-        layout_module.segment_enters_rectangle(path[index], path[index + 1], blocker)
-        for path in separated
-        for index in range(len(path) - 1)
-    )
-    # Given the node, upstream displaces the other way instead of giving
-    # up: the segment is moved, not reverted, and the pair still separates.
-    # (Without `obstacles` the MCP revert would leave it in the corridor.)
-    assert _coordinates(separated[1]) != _coordinates(second)
-    assert separated[0][1].y != separated[1][1].y
-
-
-def test_collinear_separation_reverts_a_displacement_into_a_clearance_zone(
-    monkeypatch,
-):
-    """Upstream only knows node interiors; the MCP also guards clearance."""
-    # The node interior starts at y=328, so neither displaced segment
-    # enters it, but y=305 is within the 25px clearance zone and y=300
-    # is not.
-    blocker = layout_module.Rectangle(200.0, 328.0, 160.0, 80.0)
-    first, second, routed = _shared_corridor_pair()
-    obstacle_map = _obstacle_map([blocker], resolution=1.0)
-    assert not any(
-        obstacle_map.segment_blocked(path[1], path[2]) for path in (first, second)
-    ), "fixture: both original segments must start clear"
-
-    separated = layout_module.separate_collinear_connection_segments(
-        routed,
-        obstacle_map,
-        layout_module.RoutingConfig(),
-        [blocker],
-    )
-
-    assert not any(obstacle_map.segment_blocked(path[1], path[2]) for path in separated)
-    # Only the offending displacement is reverted; the other one survives.
-    assert _coordinates(separated[1]) == _coordinates(second)
-    assert _coordinates(separated[0]) != _coordinates(first)
-
-    # Control: without the MCP revert the segment really lands in the zone.
-    monkeypatch.setattr(layout_module, "revert_offending_offsets", lambda *_args: False)
-    unreverted = layout_module.separate_collinear_connection_segments(
-        routed,
-        obstacle_map,
-        layout_module.RoutingConfig(),
-        [blocker],
-    )
-    assert obstacle_map.segment_blocked(unreverted[1][1], unreverted[1][2])
-
-
-def test_collinear_separation_keeps_node_anchors_on_their_centerlines():
-    source = _fake_node(100, 100)  # centre (180, 140)
-    anchor_path = _points([(305, 140), (700, 140), (700, 300)])
-    interior_path = _points([(400, 60), (400, 140), (900, 140), (900, 60)])
-    routed = [
-        (_fake_connection(source, _fake_node(620, 260)), anchor_path),
-        (_fake_connection(_fake_node(320, 20), _fake_node(820, 20)), interior_path),
-    ]
-
-    # Upstream's 2.x default freezes every terminal segment ...
-    frozen = layout_module.displace_collinear_segments(
-        [list(anchor_path), list(interior_path)],
-        layout_module.COLLINEAR_SEPARATION_GAP,
-    )
-    assert frozen[0][0].y == anchor_path[0].y, (
-        "upstream default changed: terminal segments are no longer frozen"
-    )
-    # ... and an endpoint hook that approves everything slides the anchor
-    # off the node centerline, which is what the MCP hook must refuse.
-    permissive = layout_module.displace_collinear_segments(
-        [list(anchor_path), list(interior_path)],
-        layout_module.COLLINEAR_SEPARATION_GAP,
-        can_move_endpoint=lambda *_args: True,
-    )
-    assert permissive[0][0].y != anchor_path[0].y, (
-        "without a guard the helper slides the anchor off the node centerline"
-    )
-
-    separated = layout_module.separate_collinear_connection_segments(
-        routed,
-        _obstacle_map([]),
-        layout_module.RoutingConfig(),
-        [],
-    )
-
-    assert _coordinates(separated[0]) == _coordinates(anchor_path)
-    assert separated[0][0].y == source.y + (source.h / 2)
-    assert _coordinates(separated[1]) != _coordinates(interior_path)
-
-
-def test_anchor_filter_drops_an_offset_that_breaks_a_centerline():
-    """Defence in depth behind the upstream hook: re-checks every anchor offset."""
-    source = _fake_node(100, 100)  # centre (180, 140), exits its right edge
-    path = _points([(305, 140), (700, 140), (700, 300), (900, 300)])
-    routed = [(_fake_connection(source, _fake_node(925, 260)), path)]
-    offsets = {
-        (0, 0): ("h", 5.0),  # moves the anchor in y: off the centerline
-        (0, 1): ("v", 5.0),  # interior segment: untouched by the filter
-    }
-
-    layout_module.drop_anchor_breaking_offsets(
-        routed,
-        offsets,
-        float(layout_module.RoutingConfig().node_clearance),
-    )
-
-    assert offsets == {(0, 1): ("v", 5.0)}
-
-
-def test_collinear_separation_lets_an_anchor_slide_along_its_stub():
-    """The hook approves the one anchor move that keeps the stub straight."""
-    # The source exits through its bottom edge, so the anchor's stub runs
-    # in y: the anchor may only move along y, and only while it keeps the
-    # node clearance.
-    source = _fake_node(100, 100)  # centre (180, 140), bottom edge y=180
-    clearance = float(layout_module.RoutingConfig().node_clearance)
-    anchor = layout_module.Point(180.0, 260.0)  # 80px below the edge
-    guard = layout_module.endpoint_move_guard(
-        [(_fake_connection(source, _fake_node(600, 100)), [anchor])],
-        clearance,
-    )
-
-    # A sideways (x) move takes it off the centerline.
-    assert not guard(0, 0, layout_module.Point(185.0, 260.0))
-    # A move along the stub that keeps the clearance is allowed ...
-    assert guard(0, 0, layout_module.Point(180.0, 250.0))
-    # ... but not one that comes closer than node_clearance to the node.
-    assert not guard(0, 0, layout_module.Point(180.0, 180.0 + clearance - 1))
-    # A diagonal move is never an axis-aligned slide.
-    assert not guard(0, 0, layout_module.Point(185.0, 250.0))
-
-
-def test_anchor_displacement_is_allowed_only_along_the_stub_axis():
-    node = _fake_node(100, 100)  # centre (180, 140)
-    below = layout_module.Point(180.0, 225.0)  # exits the bottom edge
-    clearance = float(layout_module.RoutingConfig().node_clearance)
-
-    assert layout_module.anchor_displacement_allowed(node, below, "h", 20.0, clearance)
-    assert not layout_module.anchor_displacement_allowed(
-        node,
-        below,
-        "v",
-        20.0,
-        clearance,
-    ), "a sideways shift takes the anchor off the centerline"
-    # The anchor sits 45px below the edge, so it may come back 20px (leaving
-    # exactly the 25px clearance) but not 30px.
-    assert layout_module.anchor_displacement_allowed(node, below, "h", -20.0, clearance)
-    assert not layout_module.anchor_displacement_allowed(
-        node,
-        below,
-        "h",
-        -30.0,
-        clearance,
-    ), "a shift back toward the node breaks its clearance"
-
-
-def test_collinear_separation_leaves_untangled_routes_untouched():
-    first = _points([(100, 100), (100, 200), (300, 200)])
-    second = _points([(600, 600), (600, 800), (900, 800)])
-    routed = [
-        (_fake_connection(_fake_node(20, 60), _fake_node(220, 160)), first),
-        (_fake_connection(_fake_node(520, 560), _fake_node(820, 760)), second),
-    ]
-
-    separated = layout_module.separate_collinear_connection_segments(
-        routed,
-        _obstacle_map([]),
-        layout_module.RoutingConfig(),
-        [],
-    )
-
-    assert [_coordinates(path) for path in separated] == [
-        _coordinates(first),
-        _coordinates(second),
-    ]
-    assert (
-        layout_module.separate_collinear_connection_segments(
-            [],
-            _obstacle_map([]),
-            layout_module.RoutingConfig(),
-            [],
-        )
-        == []
-    )
-
-
-def test_auto_layout_simplifies_dense_view_relationship_routes():
+def test_auto_layout_routes_dense_views_too():
+    """Dense views used to keep straight lines, drawn through nodes in Archi."""
     manager = ArchimateModelManager()
     manager.create_new_model("Dense Routing Test")
     elements = [
@@ -1050,10 +780,13 @@ def test_auto_layout_simplifies_dense_view_relationship_routes():
             )
             manager.add_connection_to_view(view.uuid, relationship.uuid)
 
-    manager.auto_layout_view(view.uuid)
+    detail = manager.auto_layout_view(view.uuid)
 
     assert len(view.conns) == expected_relationship_count
-    assert all(not list(connection.get_all_bendpoints()) for connection in view.conns)
+    assert layout_module.is_dense_connection_view(view)
+    assert detail.routing["error"] is None
+    assert detail.routing["skipped_connection_ids"] == []
+    assert all(list(connection.get_all_bendpoints()) for connection in view.conns)
 
 
 def test_auto_layout_reflows_compact_dense_existing_layout_into_lanes():
@@ -1112,7 +845,7 @@ def test_auto_layout_reflows_compact_dense_existing_layout_into_lanes():
 
     assert relationship_count == expected_relationship_count
     assert updated_y_span > original_y_span
-    assert all(not list(connection.get_all_bendpoints()) for connection in view.conns)
+    assert all(list(connection.get_all_bendpoints()) for connection in view.conns)
     assert all(not connection.show_label for connection in view.conns)
     assert all(
         connection.line_color == SECONDARY_DENSE_RELATIONSHIP_LINE_COLOR
@@ -2838,7 +2571,7 @@ def test_routed_connections_avoid_note_nodes():
     )
     note = _view_node_by_id(view, result["node_id"])
 
-    layout_module.route_connections_around_nodes(view)
+    layout_module.route_view_connections(view)
 
     points = _polyline(connection)
     assert list(connection.get_all_bendpoints()), "the note must bend the route"
@@ -3748,36 +3481,6 @@ def test_auto_layout_layer_bands_can_be_disabled_and_skip_single_layer():
     ]
 
 
-def test_failed_corridor_search_falls_back_to_orthogonal_dogleg(monkeypatch):
-    manager = ArchimateModelManager()
-    manager.create_new_model("Dogleg Test")
-    source = manager.add_archimate_element("Source", "ApplicationComponent")
-    target = manager.add_archimate_element("Target", "Node")
-    relationship = manager.add_archimate_relationship(
-        source.uuid,
-        target.uuid,
-        "Serving",
-    )
-    view = manager.create_view("Dogleg View")
-    manager.add_node_to_view(view.uuid, source.uuid, x=40, y=40)
-    manager.add_node_to_view(view.uuid, target.uuid, x=900, y=700)
-    connection = manager.add_connection_to_view(view.uuid, relationship.uuid)
-
-    # Simulate corridor-search exhaustion (the tall-canvas failure mode).
-    from pyarchimate_mcp_server import layout as layout_module
-
-    monkeypatch.setattr(
-        layout_module.ObstacleMap,
-        "find_corridor",
-        lambda *_args, **_kwargs: None,
-    )
-    manager._route_connections_around_nodes(view)  # noqa: SLF001
-
-    points = _polyline(connection)
-    assert len(connection.get_all_bendpoints()) >= 3  # noqa: PLR2004
-    assert _is_orthogonal(points), "fallback must never be a straight diagonal"
-
-
 def _build_large_fixture_model(stacks=20):
     """Deterministic multi-layer model big enough to cross dense thresholds.
 
@@ -3882,9 +3585,10 @@ def test_large_fixture_engages_dense_view_policies():
 
     from pyarchimate_mcp_server import layout as layout_module
 
-    assert layout_module.should_simplify_connection_routing(view) is True
-    # Dense simplification: straight lines only, no bendpoints anywhere.
-    assert all(not list(c.get_all_bendpoints()) for c in view.conns)
+    assert layout_module.is_dense_connection_view(view) is True
+    # Dense views are routed like any other since the switch to upstream
+    # routing (decision-011); only the label policy still keys on density.
+    assert all(list(c.get_all_bendpoints()) for c in view.conns)
     # Dense label policy: only primary flow labels stay, secondaries muted.
     hidden = [c for c in view.conns if c.show_label is False]
     assert hidden, "dense label policy should hide secondary labels"
@@ -4180,14 +3884,12 @@ def _bendpoint_snapshot(view):
 
 
 def _drawn_route_enters(connection, rect):
-    points = _polyline(connection)
+    """True when a drawn segment enters `rect` (x, y, w, h) past its border."""
+    x, y, width, height = rect
+    inset = (x + 2, y + 2, width - 4, height - 4)
     return any(
-        layout_module.segment_enters_rectangle(
-            layout_module.Point(*first),
-            layout_module.Point(*second),
-            rect,
-        )
-        for first, second in pairwise(points)
+        _segment_crosses_rect(first, second, inset)
+        for first, second in pairwise(_polyline(connection))
     )
 
 
@@ -4240,9 +3942,7 @@ def test_auto_route_view_avoids_nested_nodes_at_their_canvas_position():
     )
     manager.add_connection_to_view(view.uuid, relationship.uuid)
     connection = view.conns[0]
-    child_rect = layout_module.Rectangle(
-        float(child.x), float(child.y), float(child.w), float(child.h)
-    )
+    child_rect = (float(child.x), float(child.y), float(child.w), float(child.h))
     assert _drawn_route_enters(connection, child_rect), (
         "fixture: the unrouted line must cross the nested child"
     )
@@ -4267,7 +3967,7 @@ def test_auto_route_view_keeps_notes_in_place_and_routes_around_them():
         view.uuid, "Owned by payments", x=340, y=190, width=180, height=100
     )
     note_node = _view_node_by_id(view, note["node_id"])
-    note_rect = layout_module.Rectangle(
+    note_rect = (
         float(note_node.x),
         float(note_node.y),
         float(note_node.w),

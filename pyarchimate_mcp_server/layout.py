@@ -4,9 +4,8 @@ Module-level layout functions extracted from ArchimateModelManager:
 lane placement (`layered_by_type` semantic lanes with wrapping and
 barycenter alignment, `layered`, `grid`), Grouping-member nesting and
 legacy-duplicate healing, visual layer bands (diagram-only Archi
-Groups), relationship label policy, and orthogonal connection routing
-(pyArchimate ObstacleMap A* with clearance-aware anchors and a dogleg
-fallback).
+Groups), relationship label policy, and connection routing, delegated to
+pyArchimate's `auto_route` behind `route_connections_with_pyarchimate`.
 
 `layout_nodes_pyarchimate` is the opt-in alternative *placement*
 engine, delegating to pyArchimate's own coarse-grid `auto_layout`. It
@@ -20,20 +19,15 @@ imports from model_manager.
 
 import math
 from collections import defaultdict
-from collections.abc import Callable
-from itertools import pairwise
 from typing import Any, cast
 
 from pyArchimate.constants import ARCHI_CATEGORY
 from pyArchimate.view import Point
 from pyArchimate.view.layout import (
     LayoutConfig,
-    ObstacleMap,
-    Rectangle,
     RoutingConfig,
     auto_layout,
     auto_route,
-    displace_collinear_segments,
 )
 
 PyArchimateView = Any
@@ -62,7 +56,7 @@ GROUP_CHILD_Y_GAP = 52
 
 DENSE_VIEW_CONNECTION_THRESHOLD = 60
 
-DENSE_VIEW_MIN_CONNECTIONS_FOR_SIMPLIFIED_ROUTING = 36
+DENSE_VIEW_MIN_CONNECTIONS_FOR_LABELS = 36
 
 DENSE_VIEW_CONNECTIONS_PER_NODE_THRESHOLD = 1.15
 
@@ -73,9 +67,6 @@ JUNCTION_NODE_SIZE = 32
 # pyArchimate's node category for a diagram-only note (Archi's Note).
 NOTE_NODE_CATEGORY = "Label"
 
-# Layer bands ("Container") are decoration and must not deflect a route;
-# notes are ink on the diagram and must be routed around like elements.
-ROUTING_OBSTACLE_NODE_CATEGORIES = frozenset({"Element", NOTE_NODE_CATEGORY})
 
 PRIMARY_FLOW_RELATIONSHIP_TYPES = {"Flow", "Triggering"}
 
@@ -87,7 +78,6 @@ GROUP_CONTAINMENT_RELATIONSHIP_LINE_COLOR = "#d0d0d0"
 
 DATA_ACCESS_ELEMENT_TYPES = {"BusinessObject", "DataObject"}
 
-ROUTING_CANVAS_MARGIN = 200
 
 MAX_LANE_WIDTH = 1600
 
@@ -118,29 +108,11 @@ LAYER_BAND_LABEL_BY_ROW_PREFIX = (
     ("Implementation", "Implementation & Migration"),
 )
 
-ROUTING_COARSE_CANVAS_SIZE = 2000
 
 COVERAGE_VIEW_PROPERTY_KEY = "mcp:relationship_coverage_view"
 
 COVERAGE_VIEW_PROPERTY_VALUE = "true"
 
-# Gap used when pulling apart routed segments that share a corridor.
-# Measured over 8/10/12/15/20px on a dense 45-node/50-connection view: 10px
-# keeps the most displacements alive through the anchor and obstacle guards
-# (a wider push is likelier to land on a node and be reverted) while still
-# reading as two separate lines. pyArchimate's own RoutingConfig
-# .min_segment_gap default of 20px leaves roughly twice the overlapping ink.
-COLLINEAR_SEPARATION_GAP = 10.0
-
-COLLINEAR_SEPARATION_MAX_PASSES = 4
-
-MIN_PATHS_FOR_SEPARATION = 2
-
-# A segment grazing a node border (an edge anchor legitimately does) is not
-# a crossing; only the interior counts.
-NODE_INTERIOR_INSET = 2.0
-
-SEGMENT_AXIS_EPSILON = 0.5
 
 # Bare layer names are fallback rows for types without a specific row
 # mapping; they must sit adjacent to their layer's rows so foreign lanes
@@ -266,11 +238,6 @@ def is_junction_type(element_type: str | None) -> bool:
 def is_note_node(node: Any) -> bool:
     """True for a diagram-only note node (Archi's Note)."""
     return getattr(node, "cat", "Element") == NOTE_NODE_CATEGORY
-
-
-def is_routing_obstacle(node: Any) -> bool:
-    """True for a node a routed connection must be drawn around."""
-    return getattr(node, "cat", "Element") in ROUTING_OBSTACLE_NODE_CATEGORIES
 
 
 def placeable_nodes(nodes: list[Any]) -> list[Any]:
@@ -860,10 +827,10 @@ def layout_nodes_pyarchimate(view: PyArchimateView) -> None:
 def route_connections_with_pyarchimate(view: PyArchimateView) -> dict[str, Any]:
     """Re-route every connection of a view with pyArchimate's `auto_route`.
 
-    The opt-in alternative to this module's own router, exposed by the
-    `auto_route_view` tool. Routing only: `allow_node_move` is pinned to
-    False, so no node is moved or resized, and that is verified rather
-    than trusted.
+    The router of this server: `route_view_connections` (the layout
+    epilogue) and the `auto_route_view` tool both call it. Routing only:
+    `allow_node_move` is pinned to False, so no node is moved or resized,
+    and that is verified rather than trusted.
 
     Upstream reports skipped connections only through free-text warnings
     and never says which connections it rewrote, so each connection's
@@ -1000,8 +967,7 @@ def apply_group_containment_connection_policy(
 
 def should_simplify_connection_labels(view: PyArchimateView) -> bool:
     return not is_coverage_view(view) and (
-        should_simplify_connection_routing(view)
-        or len(view.conns) >= DENSE_VIEW_LABEL_THRESHOLD
+        is_dense_connection_view(view) or len(view.conns) >= DENSE_VIEW_LABEL_THRESHOLD
     )
 
 
@@ -1201,484 +1167,56 @@ def label_aware_gaps(
     )
 
 
-def route_or_simplify_connections(view: PyArchimateView) -> None:
+def route_view_connections(view: PyArchimateView) -> dict[str, Any]:
+    """Route every connection of a laid-out view: the shared layout epilogue.
+
+    The one routing path of this server. `auto_layout_view` calls it after
+    placement under both engines, and `auto_route_view` reaches the same
+    upstream router through `route_connections_with_pyarchimate`, so there is
+    exactly one place to improve routing (decision-011).
+
+    Bendpoints are cleared first, so a placement pass can never strand a
+    waypoint. The generated coverage view keeps straight lines: it is a
+    source/target pair grid for the Archi Validator, not a diagram to read.
+
+    A router failure is not raised: placement already succeeded and is worth
+    keeping, `route_connections_with_pyarchimate` has restored the cleared
+    (straight-line) state, and the failure is returned as `error` for the
+    caller to report.
+    """
     for connection in view.conns:
-        if hasattr(connection, "remove_all_bendpoints"):
-            connection.remove_all_bendpoints()
-    if should_simplify_connection_routing(view):
-        # Dense views keep straight lines instead of adding bendpoints.
-        return
-    route_connections_around_nodes(view)
-
-
-def route_connections_around_nodes(view: PyArchimateView) -> None:
-    """Route connections orthogonally around nodes.
-
-    Uses pyArchimate's ObstacleMap A* corridor search directly.
-    The library's own auto_route() wrapper is unusable through
-    1.12.0 (re-measured on 1.12.0, not inherited from the 1.11.x
-    note this replaces): RoutingConfig.node_clearance is 25px and
-    ObstacleMap inflates every node by it, while auto_route's own
-    _spread_positions anchors paths at a hardcoded 13px outside the
-    node edge. Every search therefore starts from a blocked cell and
-    routes nothing. Pushing anchors past the clearance zone (done
-    here) makes the search succeed; there is no upstream replacement
-    to migrate to, so this anchoring is load-bearing.
-    """
-    nodes = view_nodes_recursive(view)
-    if not nodes or not view.conns:
-        return
-    config = RoutingConfig()
-    obstacles = [
-        Rectangle(float(node.x), float(node.y), float(node.w), float(node.h))
-        for node in nodes
-        # Layer bands (Container) are decoration and are skipped; notes
-        # (Label) are ink on the diagram, so a route drawn through one is
-        # as unreadable as a route drawn through an element.
-        if is_routing_obstacle(node)
-    ]
-    max_x = max(node.x + node.w for node in nodes) + ROUTING_CANVAS_MARGIN
-    max_y = max(node.y + node.h for node in nodes) + ROUTING_CANVAS_MARGIN
-    resolution = 10.0 if max(max_x, max_y) < ROUTING_COARSE_CANVAS_SIZE else 20.0
-    obstacle_map = ObstacleMap(obstacles, resolution=resolution, config=config)
-    obstacle_map._canvas_w = int(max_x / resolution) + 5  # noqa: SLF001
-    obstacle_map._canvas_h = int(max_y / resolution) + 5  # noqa: SLF001
-    clearance = config.node_clearance + resolution
-    routed: list[tuple[Any, list[Point]]] = []
-    for connection in sorted(view.conns, key=lambda conn: conn.uuid):
-        path = route_single_connection(
-            connection,
-            obstacle_map,
-            config,
-            clearance,
-        )
-        if path is not None:
-            routed.append((connection, path))
-    # Routes are collected first: pulling apart connections that ended up
-    # sharing a corridor needs every path at once.
-    separated = separate_collinear_connection_segments(
-        routed,
-        obstacle_map,
-        config,
-        obstacles,
-    )
-    for (connection, _path), waypoints in zip(routed, separated, strict=True):
-        for waypoint in waypoints:
-            connection.add_bendpoint(Point(int(waypoint.x), int(waypoint.y)))
-
-
-def route_single_connection(
-    connection: Any,
-    obstacle_map: Any,
-    config: Any,
-    clearance: float,
-) -> list[Point] | None:
-    """Return the orthogonal waypoints for one connection, or None.
-
-    None means "leave it as a straight line": no route is possible or
-    none is needed. Bendpoints are written by the caller, after the
-    collinear-separation pass has seen every route.
-    """
-    source = connection.source
-    target = connection.target
-    if source is None or target is None:
-        return None
-    # Containment connections (group to nested member) stay straight.
-    if is_ancestor(source, target) or is_ancestor(target, source):
-        return None
-    source_anchor = routing_anchor(source, target, clearance)
-    target_anchor = routing_anchor(target, source, clearance)
-    path = obstacle_map.find_corridor(
-        source_anchor,
-        target_anchor,
-        config.crossing_penalty,
-    )
-    if path is None:
-        # Corridor search failed (budget exhaustion on large canvases,
-        # or blocked start/end cells). Fall back to an orthogonal
-        # dogleg instead of a straight diagonal.
-        path = dogleg_path(source, source_anchor, target_anchor)
-        if path is None:
-            return None
-    if len(path) < 3:  # noqa: PLR2004
-        return None  # already straight: keep the direct line
-    for first, second in pairwise(path):
-        obstacle_map.mark_routed_segment(first, second)
-    # The anchors are turn points on the node centerlines, so keeping
-    # the full path (anchors included) yields an orthogonal polyline
-    # from edge to edge.
-    return list(path)
-
-
-def dogleg_path(
-    source_node: Any,
-    source_anchor: Point,
-    target_anchor: Point,
-) -> list[Point] | None:
-    """Single-elbow orthogonal path between two anchors.
-
-    Returns None when the anchors already share an axis (a straight
-    segment is orthogonal by itself).
-    """
-    if (
-        abs(source_anchor.x - target_anchor.x) < 1
-        or abs(source_anchor.y - target_anchor.y) < 1
-    ):
-        return None
-    source_cy = source_node.y + (source_node.h / 2)
-    exits_horizontally = abs(source_anchor.y - source_cy) < 1
-    if exits_horizontally:
-        elbow = Point(target_anchor.x, source_anchor.y)
-    else:
-        elbow = Point(source_anchor.x, target_anchor.y)
-    return [source_anchor, elbow, target_anchor]
-
-
-def routing_anchor(node: Any, other: Any, clearance: float) -> Point:
-    """Return the node edge-facing anchor pushed outside the clearance zone."""
-    node_cx = node.x + (node.w / 2)
-    node_cy = node.y + (node.h / 2)
-    other_cx = other.x + (other.w / 2)
-    other_cy = other.y + (other.h / 2)
-    dx = other_cx - node_cx
-    dy = other_cy - node_cy
-    if abs(dx) * node.h >= abs(dy) * node.w:
-        # Leave through the left/right edge.
-        edge_x = node.x + node.w if dx >= 0 else node.x
-        anchor_x = edge_x + clearance if dx >= 0 else edge_x - clearance
-        return Point(anchor_x, node_cy)
-    # Leave through the top/bottom edge.
-    edge_y = node.y + node.h if dy >= 0 else node.y
-    anchor_y = edge_y + clearance if dy >= 0 else edge_y - clearance
-    return Point(node_cx, anchor_y)
-
-
-def separate_collinear_connection_segments(
-    routed: list[tuple[Any, list[Point]]],
-    obstacle_map: Any,
-    config: Any,
-    obstacles: list[Any],
-) -> list[list[Point]]:
-    """Pull apart routed segments that ended up sharing a corridor.
-
-    Delegates the spreading itself to pyArchimate's
-    `displace_collinear_segments`, which is exactly the heavy-band
-    problem. Since 2.x it takes two hooks, and both are fed from this
-    router's own rules:
-
-    * anchors — this router writes the node anchors as the first and
-      last waypoints. Upstream now freezes them unless
-      `can_move_endpoint` approves the move, so the hook applies
-      `anchor_displacement_allowed`: a slide along the anchor's own stub
-      axis that keeps it `node_clearance` outside the node. Without the
-      hook every terminal segment stays in its shared corridor.
-    * obstacles — given the node rectangles, upstream retries a
-      displacement that would enter a node with the opposite sign, and
-      skips it if that is blocked too.
-
-    The MCP guards still run afterwards and are not redundant. Upstream
-    only knows node *interiors*; the revert loop below also judges each
-    segment against the `ObstacleMap` the corridor search used, with its
-    clearance zones, and tracks the two criteria separately. The anchor
-    filter re-checks every offset that touches an anchor, so a change in
-    how upstream calls the hook cannot slide one off its centerline.
-    """
-    paths = [path for _connection, path in routed]
-    if len(paths) < MIN_PATHS_FOR_SEPARATION:
-        return [list(path) for path in paths]
-    offsets = collinear_displacement_offsets(
-        paths,
-        COLLINEAR_SEPARATION_GAP,
-        obstacles=obstacles,
-        can_move_endpoint=endpoint_move_guard(routed, float(config.node_clearance)),
-    )
-    drop_anchor_breaking_offsets(routed, offsets, float(config.node_clearance))
-    if not offsets:
-        return [list(path) for path in paths]
-    baseline_offences = segment_offences(paths, obstacle_map, obstacles)
-    separated = apply_segment_offsets(paths, offsets)
-    for _pass in range(COLLINEAR_SEPARATION_MAX_PASSES):
-        introduced = sorted(
-            (path_index, segment_index)
-            for _criterion, path_index, segment_index in segment_offences(
-                separated,
-                obstacle_map,
-                obstacles,
-            )
-            - baseline_offences
-        )
-        if not introduced or not revert_offending_offsets(offsets, introduced):
-            break
-        separated = apply_segment_offsets(paths, offsets)
-    return [
-        candidate if path_axes_preserved(path, candidate) else list(path)
-        for path, candidate in zip(paths, separated, strict=True)
-    ]
-
-
-def segment_axis(first: Point, second: Point) -> str | None:
-    """Return "h" for a horizontal segment, "v" for vertical, None for neither."""
-    if abs(first.y - second.y) < SEGMENT_AXIS_EPSILON:
-        return "h"
-    if abs(first.x - second.x) < SEGMENT_AXIS_EPSILON:
-        return "v"
-    return None
-
-
-def endpoint_move_guard(
-    routed: list[tuple[Any, list[Point]]],
-    min_clearance: float,
-) -> Callable[[int, int, Point], bool]:
-    """Build upstream's `can_move_endpoint` hook from this router's anchor rule.
-
-    Upstream calls it as `(connection_index, 0 | -1, new_anchor)`. The
-    move is translated back into the (segment axis, delta) form that
-    `anchor_displacement_allowed` judges: a horizontal terminal segment
-    can only be displaced in y, a vertical one only in x.
-    """
-
-    def can_move_endpoint(path_index: int, end: int, new_anchor: Point) -> bool:
-        connection, path = routed[path_index]
-        node = connection.source if end == 0 else connection.target
-        anchor = path[end]
-        delta_x = new_anchor.x - anchor.x
-        delta_y = new_anchor.y - anchor.y
-        if abs(delta_x) < SEGMENT_AXIS_EPSILON:
-            return anchor_displacement_allowed(
-                node, anchor, "h", delta_y, min_clearance
-            )
-        if abs(delta_y) < SEGMENT_AXIS_EPSILON:
-            return anchor_displacement_allowed(
-                node, anchor, "v", delta_x, min_clearance
-            )
-        return False
-
-    return can_move_endpoint
-
-
-def collinear_displacement_offsets(
-    paths: list[list[Point]],
-    min_gap: float,
-    *,
-    obstacles: list[Any] | None = None,
-    can_move_endpoint: Callable[[int, int, Point], bool] | None = None,
-) -> dict[tuple[int, int], tuple[str, float]]:
-    """Recover the per-segment displacement upstream proposes, by diffing it.
-
-    A horizontal segment can only be displaced in y and a vertical one
-    in x, and a neighbouring segment's displacement only moves the
-    *other* coordinate of the waypoint they share, so the diff isolates
-    each segment's own offset. Working in offsets (rather than in the
-    displaced points) is what lets the guards below reject one
-    displacement without disturbing the rest of the polyline.
-    """
-    displaced = displace_collinear_segments(
-        [list(path) for path in paths],
-        min_gap,
-        obstacles=obstacles,
-        can_move_endpoint=can_move_endpoint,
-    )
-    offsets: dict[tuple[int, int], tuple[str, float]] = {}
-    for path_index, path in enumerate(paths):
-        axes = [segment_axis(first, second) for first, second in pairwise(path)]
-        for segment_index, axis in enumerate(axes):
-            if axis is None:
-                continue
-            previous_axis = axes[segment_index - 1] if segment_index else None
-            next_axis = (
-                axes[segment_index + 1] if segment_index + 1 < len(axes) else None
-            )
-            if axis in (previous_axis, next_axis):
-                # Two same-axis segments in a row would move the waypoint
-                # they share twice, bending the polyline.
-                continue
-            moved = displaced[path_index][segment_index]
-            origin = path[segment_index]
-            delta = moved.y - origin.y if axis == "h" else moved.x - origin.x
-            if abs(delta) > SEGMENT_AXIS_EPSILON:
-                offsets[path_index, segment_index] = (axis, delta)
-    return offsets
-
-
-def drop_anchor_breaking_offsets(
-    routed: list[tuple[Any, list[Point]]],
-    offsets: dict[tuple[int, int], tuple[str, float]],
-    min_clearance: float,
-) -> None:
-    """Remove displacements that would slide a node anchor off its centerline."""
-    for key in list(offsets):
-        path_index, segment_index = key
-        axis, delta = offsets[key]
-        connection, path = routed[path_index]
-        anchors = []
-        if segment_index == 0:
-            anchors.append((connection.source, path[0]))
-        if segment_index == len(path) - 2:
-            anchors.append((connection.target, path[-1]))
-        if not all(
-            anchor_displacement_allowed(node, anchor, axis, delta, min_clearance)
-            for node, anchor in anchors
-        ):
-            del offsets[key]
-
-
-def anchor_displacement_allowed(
-    node: Any,
-    anchor: Point,
-    axis: str,
-    delta: float,
-    min_clearance: float,
-) -> bool:
-    """True when a displaced anchor stays on its centerline, outside the node."""
-    if node is None:
-        return False
-    if abs(anchor.x - (node.x + (node.w / 2))) < 1:
-        # Anchor leaves through the top/bottom edge: its stub runs in y,
-        # so only a vertical shift keeps it on the centerline.
-        if axis != "h":
-            return False
-        moved_y = anchor.y + delta
-        return (
-            moved_y <= node.y - min_clearance
-            if anchor.y <= node.y
-            else moved_y >= node.y + node.h + min_clearance
-        )
-    if abs(anchor.y - (node.y + (node.h / 2))) < 1:
-        # Anchor leaves through the left/right edge: its stub runs in x.
-        if axis != "v":
-            return False
-        moved_x = anchor.x + delta
-        return (
-            moved_x <= node.x - min_clearance
-            if anchor.x <= node.x
-            else moved_x >= node.x + node.w + min_clearance
-        )
-    return False
-
-
-def apply_segment_offsets(
-    paths: list[list[Point]],
-    offsets: dict[tuple[int, int], tuple[str, float]],
-) -> list[list[Point]]:
-    """Return the paths with every surviving displacement applied."""
-    separated = [list(path) for path in paths]
-    for (path_index, segment_index), (axis, delta) in offsets.items():
-        for point_index in (segment_index, segment_index + 1):
-            point = separated[path_index][point_index]
-            separated[path_index][point_index] = (
-                Point(point.x, point.y + delta)
-                if axis == "h"
-                else Point(point.x + delta, point.y)
-            )
-    return separated
-
-
-def segment_offences(
-    paths: list[list[Point]],
-    obstacle_map: Any,
-    obstacles: list[Any],
-) -> set[tuple[str, int, int]]:
-    """Segments sitting on an obstacle, tagged by criterion.
-
-    "blocked" and "interior" are kept apart on purpose: a segment
-    already inside a node's clearance zone must still be caught when a
-    displacement newly drives it through a node *interior*, which one
-    merged set would mask.
-    """
-    offences: set[tuple[str, int, int]] = set()
-    for path_index, path in enumerate(paths):
-        for segment_index, (first, second) in enumerate(pairwise(path)):
-            if (
-                abs(first.x - second.x) < SEGMENT_AXIS_EPSILON
-                and abs(first.y - second.y) < SEGMENT_AXIS_EPSILON
-            ):
-                continue
-            if obstacle_map.segment_blocked(first, second):
-                offences.add(("blocked", path_index, segment_index))
-            if any(
-                segment_enters_rectangle(first, second, obstacle)
-                for obstacle in obstacles
-            ):
-                offences.add(("interior", path_index, segment_index))
-    return offences
-
-
-def segment_enters_rectangle(first: Point, second: Point, rectangle: Any) -> bool:
-    """True when an axis-aligned segment crosses a node's interior."""
-    left = rectangle.x + NODE_INTERIOR_INSET
-    top = rectangle.y + NODE_INTERIOR_INSET
-    right = rectangle.x + rectangle.width - NODE_INTERIOR_INSET
-    bottom = rectangle.y + rectangle.height - NODE_INTERIOR_INSET
-    if right <= left or bottom <= top:
-        return False
-    axis = segment_axis(first, second)
-    if axis == "h":
-        return top < first.y < bottom and ranges_overlap(
-            first.x,
-            second.x,
-            left,
-            right,
-        )
-    if axis == "v":
-        return left < first.x < right and ranges_overlap(
-            first.y,
-            second.y,
-            top,
-            bottom,
-        )
-    return False
-
-
-def ranges_overlap(
-    first_start: float,
-    first_end: float,
-    second_start: float,
-    second_end: float,
-) -> bool:
-    return min(first_start, first_end) < max(second_start, second_end) and min(
-        second_start,
-        second_end,
-    ) < max(first_start, first_end)
-
-
-def revert_offending_offsets(
-    offsets: dict[tuple[int, int], tuple[str, float]],
-    introduced: list[tuple[int, int]],
-) -> bool:
-    """Drop the displacement behind each newly offending segment.
-
-    A segment carrying no offset of its own can only have moved because
-    a neighbour's displacement stretched it, so the neighbour's offset
-    is the one to drop.
-    """
-    reverted = False
-    for path_index, segment_index in introduced:
-        for key in (
-            (path_index, segment_index),
-            (path_index, segment_index - 1),
-            (path_index, segment_index + 1),
-        ):
-            if key in offsets:
-                del offsets[key]
-                reverted = True
-                break
-    return reverted
-
-
-def path_axes_preserved(path: list[Point], candidate: list[Point]) -> bool:
-    """True when the candidate bends exactly where the original path bends."""
-    return [segment_axis(first, second) for first, second in pairwise(path)] == [
-        segment_axis(first, second) for first, second in pairwise(candidate)
-    ]
-
-
-def should_simplify_connection_routing(view: PyArchimateView) -> bool:
+        connection.remove_all_bendpoints()
     if is_coverage_view(view):
-        return True
+        return {
+            "router": "none",
+            "reason": "coverage_view",
+            "connection_count": len(view.conns),
+            "routed_connection_ids": [],
+            "skipped_connection_ids": [],
+            "warnings": [],
+            "error": None,
+        }
+    try:
+        outcome = route_connections_with_pyarchimate(view)
+    except RuntimeError as exc:
+        return {
+            "router": "pyarchimate",
+            "reason": None,
+            "connection_count": len(view.conns),
+            "routed_connection_ids": [],
+            "skipped_connection_ids": [conn.uuid for conn in view.conns],
+            "warnings": [],
+            "error": str(exc),
+        }
+    return {"router": "pyarchimate", "reason": None, **outcome, "error": None}
+
+
+def is_dense_connection_view(view: PyArchimateView) -> bool:
+    """True for a view busy enough that relationship labels are hidden."""
     if len(view.conns) >= DENSE_VIEW_CONNECTION_THRESHOLD:
         return True
     return (
-        len(view.conns) >= DENSE_VIEW_MIN_CONNECTIONS_FOR_SIMPLIFIED_ROUTING
+        len(view.conns) >= DENSE_VIEW_MIN_CONNECTIONS_FOR_LABELS
         and view_connection_density(view) >= DENSE_VIEW_CONNECTIONS_PER_NODE_THRESHOLD
     )
 

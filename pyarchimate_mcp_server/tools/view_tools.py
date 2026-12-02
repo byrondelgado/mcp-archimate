@@ -401,7 +401,8 @@ async def auto_layout_view(
     The default `internal` layout nests Aggregation/Composition members
     inside visible Grouping nodes, wraps wide lanes into multiple rows,
     aligns connected nodes vertically across lanes, and routes
-    connections orthogonally around nodes. With `layer_bands` (default
+    connections orthogonally around nodes with pyArchimate's router (the
+    same one `auto_route_view` uses). With `layer_bands` (default
     true) and the `layered_by_type` strategy, views spanning two or
     more ArchiMate layers get labeled visual bands (diagram-only Archi
     Groups — the semantic model is never modified; set
@@ -462,6 +463,16 @@ async def auto_layout_view(
         `engine_does_not_support_bands`. Zero bands on a single-layer
         view is correct, not a failure.
 
+        Both shapes also carry `routing`: `router` (`pyarchimate`, or
+        `none` with `reason: coverage_view` — the coverage view keeps
+        straight lines), `connection_count`, `skipped_connection_ids`
+        (drawn straight, possibly through a node) and `error` (null, or
+        why the router failed: the placement is kept and every connection
+        stays straight). The summary gives `routed_count` and
+        `warning_count`; `full` gives `routed_connection_ids` and the
+        router's `warnings` verbatim. Routing time grows faster than the
+        view: about 1 s at 60 nodes / 90 connections, 10 s at 200 nodes.
+
     Errors:
         `ViewNotFoundError` (returned as `ModelOperationError`) when
             `view_id` is unknown.
@@ -488,10 +499,16 @@ async def auto_layout_view(
             layer_bands=layer_bands,
         )
         message = "View layout updated."
+        routing_error = (view_detail.routing or {}).get("error")
         if layout_engine.lower() == "pyarchimate":
             message = (
                 "View layout updated (engine: pyarchimate; strategy and "
                 "layer bands not applied by this engine)."
+            )
+        if routing_error:
+            message += (
+                " Connection routing failed, so connections are drawn "
+                "straight; see data.routing.error."
             )
         payload = (
             view_detail.model_dump()
@@ -511,7 +528,8 @@ async def auto_route_view(view_id: str, detail: str = "summary") -> dict[str, An
     want to keep — a hand-tuned or imported layout — without the node
     re-placement `auto_layout_view` always does. Every connection is
     routed as an orthogonal polyline around the nodes by pyArchimate's
-    own `auto_route`, not by the MCP router `auto_layout_view` uses.
+    own `auto_route` — the same router `auto_layout_view` runs after
+    placing nodes, so the two tools draw connections the same way.
 
     It replaces the bendpoints of every connection it routes, including
     any you placed by hand. It never moves or resizes a node. Diagram
@@ -519,9 +537,9 @@ async def auto_route_view(view_id: str, detail: str = "summary") -> dict[str, An
     other nodes (Groupings, layer bands, a Node holding a Device) are
     not obstacles, so routes may cross them to reach their members.
 
-    Repeating the call on an unchanged view gives the same routes.
-    Calling `auto_layout_view` afterwards re-routes with the MCP router,
-    discarding these routes.
+    Repeating the call on an unchanged view gives the same routes. Routing
+    time grows faster than the view: about 1 s at 60 nodes / 90
+    connections, 10 s at 200 nodes.
 
     Args:
         view_id: ID of the view whose connections to route.

@@ -1436,7 +1436,9 @@ With the default `layered_by_type` strategy, views spanning two or more ArchiMat
 
 Reposition all existing nodes in a view using a non-overlapping layout. The layout also nests Aggregation/Composition members inside visible Grouping nodes, creates missing group member nodes when a group is visible, estimates relationship label bounds, increases spacing for long labels, and adds bendpoints to reduce label overlap with nodes and other labels.
 
-Where several routed connections end up running along the same horizontal or vertical corridor, the layout separates them by ~10px so they read as distinct lines instead of one heavy band. The separation never moves a line onto a node it was routed around, and never takes a connection off its node's centerline, so routes stay orthogonal and keep their clearance.
+After placing the nodes, the layout routes every connection with pyArchimate's router — the same one [`auto_route_view`](#auto_route_view) uses, so the two tools draw connections identically. Routes are orthogonal, go around nodes rather than through them, and connections that would share a corridor are spread apart. A route ends off the node's centre, inside the node's span, and relies on Archi's **orthogonal anchor** connection setting to be drawn straight into the node edge; with Archi's default chopbox anchor that last stretch is drawn as a short diagonal. Every view is routed, however dense, except the generated coverage view, which keeps straight lines because it is validator scaffolding rather than a diagram to read.
+
+Routing time grows faster than the view: on a chain of Associations, about 0.1 s at 43 nodes, 1 s at 60 nodes / 90 connections, and several seconds at 200 nodes (see the engine table below).
 
 Diagram notes ([`add_note_to_view`](#add_note_to_view)) are annotations of one specific spot, so both engines treat them as fixed: layout places the element nodes around them and leaves note coordinates alone, and never wraps a note in a layer band. A note nested inside a group keeps its offset within that group, so it travels with the group. Routing does treat a note as an obstacle — a line is drawn around a note rather than through it — because a route crossing a note is as unreadable as one crossing an element. Since layout will not move element nodes out from under a note, place notes in free space.
 
@@ -1467,6 +1469,18 @@ Response:
 - **`summary` (default)** returns the view's identity, `properties`, `metadata`, `node_count`, `connection_count`, and a `bounds` box (`{x, y, width, height}`, or `null` for an empty view) describing the canvas the layout consumed — enough to place a note in free space afterwards.
 - **`full`** adds `nodes` (each with `x`/`y`/`width`/`height`) and `connections`. A laid-out view of 34 nodes and 60 connections is several thousand tokens of geometry, and the usual next action is to lay out the next view or export, so ask for it only when you need per-node coordinates.
 
+Both shapes also report the routing outcome in `routing`:
+
+| Field | Meaning |
+| --- | --- |
+| `router` | `pyarchimate`, or `none` for the generated coverage view (straight lines). |
+| `reason` | `coverage_view` when `router` is `none`, else `null`. |
+| `connection_count` | Connections in the view. |
+| `routed_count` (summary) / `routed_connection_ids` (full) | Connections the router drew. |
+| `skipped_connection_ids` | Connections it could not route. They are drawn straight, possibly through a node. |
+| `warning_count` (summary) / `warnings` (full) | The router's own messages, verbatim in `full`. "Node clearance relaxed to 0" is common in a tight layout and harmless. |
+| `error` | `null`, or why the router failed. The node placement is kept, every connection is left straight, and the message says so. |
+
 Both shapes report the layer band outcome directly, so you never have to infer it by diffing view properties against your request:
 
 | Field | Meaning |
@@ -1492,7 +1506,7 @@ Errors: `ViewNotFoundError`, `ModelOperationError`.
 
 `layout_engine` selects the **node placement** algorithm for that one call. It is not a model setting and not a session default: it is never stored on the model or the view, never serialized, and therefore never appears in an `archi` or `archimate` export or in Archi's Properties tab. Two calls on the same view with different engines are independent, and the second fully overwrites the first.
 
-Connection routing is **not** part of the choice. The MCP's own routing — obstacle-map A* with clearance-aware anchors, dogleg fallback, dense-view straight-line simplification — runs after placement under both engines.
+Connection routing is **not** part of the choice: pyArchimate's router runs after placement under both engines.
 
 - **`internal`** (default): the MCP's deterministic ArchiMate-aware layout. Requires no external tools. Everything described above applies.
 - **`pyarchimate`**: pyArchimate's own coarse-grid placement — one fixed algorithm, deliberately much simpler. It places nodes on a fixed grid and does nothing else.
@@ -1528,13 +1542,12 @@ Upstream's layer classifier is naive substring matching and puts nine of the 63 
 
 | View (chain of Associations, no Grouping) | `internal` | `pyarchimate` |
 | --- | --- | --- |
-| 43 nodes / 42 connections — below the dense gate, so routing really runs | 50.7 ms | 157.9 ms (**3.1x slower**) |
-| 120 nodes / 119 connections — past the dense gate | 2.3 ms | 0.8 ms (3.0x faster) |
-| 200 nodes / 199 connections — past the dense gate | 5.3 ms | 1.3 ms (4.2x faster) |
+| 43 nodes / 42 connections | 77 ms | 115 ms (1.5x slower) |
+| 200 nodes / 199 connections | 9.9 s | 3.1 s (3.2x faster) |
 
-Below the dense-routing threshold, `pyarchimate`'s airier placement gives the router *more* work, not less (30 of 42 connections routed instead of 25, over longer corridors), so the call gets slower overall. Past the threshold bendpoints are stripped, routing is nearly free, and the placement difference finally shows through. Treat speed as a property of your view, not of the engine.
+Measured on pyArchimate 2.3.0 with every connection routed. On the 43-node view `pyarchimate`'s airier placement gives the router more canvas to search; on the 200-node chain, `internal`'s compact wrapped lanes are the harder routing problem. Treat speed as a property of your view, not of the engine.
 
-Use `pyarchimate` for: views with no need for layer bands or ArchiMate lane order; very large generated views past the dense-routing threshold, where the placement cost dominates; and as a fast second-opinion placement to eyeball with `render_view_to_svg_file`. It now accepts wide nodes and Groupings without overlap, but for anything wanting ArchiMate lanes or bands, or connected nodes aligned to each other, `internal` is better — and on a mid-density view it is also faster.
+Use `pyarchimate` for: views with no need for layer bands or ArchiMate lane order; very large generated views, where its sparser grid is quicker to route; and as a fast second-opinion placement to eyeball with `render_view_to_svg_file`. It now accepts wide nodes and Groupings without overlap, but for anything wanting ArchiMate lanes or bands, or connected nodes aligned to each other, `internal` is better — and on a mid-density view it is also faster.
 
 The former optional `graphviz` engine was removed in an earlier release and is not coming back; requesting it returns an error naming the supported engines.
 
@@ -1713,7 +1726,7 @@ Layout is deterministic and idempotent under both engines, so the comparison is 
 
 #### `auto_route_view`
 
-Re-route every connection of one view with **pyArchimate's own router** (`auto_route`), leaving every node exactly where it is. Use it on a view whose placement you want to keep — one you tuned by hand or imported from Archi — when only the connection paths need work. `auto_layout_view` cannot do that: it always re-places the nodes before routing.
+Re-route every connection of one view with **pyArchimate's router** (`auto_route`), leaving every node exactly where it is. Use it on a view whose placement you want to keep — one you tuned by hand or imported from Archi — when only the connection paths need work. `auto_layout_view` cannot do that: it always re-places the nodes before routing.
 
 | Parameter | Type | Default | Description |
 | --- | --- | --- | --- |
@@ -1728,7 +1741,7 @@ What it does and does not touch:
 - **Nodes that contain other nodes are not obstacles** — Groupings, layer bands, a Node holding a Device — because their members' connections have to get in and out. Nested nodes themselves are obstacles at their real position on the canvas.
 - **On a router failure the view is restored exactly** and the call returns an error, so a view is never left half re-routed.
 
-This is a different router from the one `auto_layout_view` uses (the MCP's own obstacle-map router with collinear separation and a dense-view simplification). Calling `auto_layout_view` afterwards re-routes with the MCP router and discards these routes. Repeating `auto_route_view` on an unchanged view reproduces the same routes.
+It is the same router `auto_layout_view` runs after placement, so laying out a view and then calling `auto_route_view` changes nothing. Repeating `auto_route_view` on an unchanged view reproduces the same routes. Routing time grows faster than the view: about 1 s at 60 nodes / 90 connections, several seconds at 200 nodes.
 
 ```json
 { "view_id": "id-10c655c596da4d0b8bc9a1dd763ba3d2" }

@@ -107,6 +107,34 @@ class ViewDetail(BaseModel):
         ),
     )
 
+    routing: dict[str, Any] | None = Field(
+        None,
+        description=(
+            "Routing outcome of this layout: router, connection_count, "
+            "routed_connection_ids, skipped_connection_ids, warnings and "
+            "error. Set by auto_layout_view only; None means no layout ran "
+            "in this call."
+        ),
+    )
+
+    def routing_summary(self) -> dict[str, Any] | None:
+        """Routing outcome with id lists and warnings reduced to counts.
+
+        Skipped ids stay: a skipped connection is drawn straight, possibly
+        through a node, and is the one thing a caller may want to act on.
+        """
+        if self.routing is None:
+            return None
+        return {
+            "router": self.routing["router"],
+            "reason": self.routing["reason"],
+            "connection_count": self.routing["connection_count"],
+            "routed_count": len(self.routing["routed_connection_ids"]),
+            "skipped_connection_ids": self.routing["skipped_connection_ids"],
+            "warning_count": len(self.routing["warnings"]),
+            "error": self.routing["error"],
+        }
+
     def summary(self) -> dict[str, Any]:
         """Return the view without its per-node and per-connection lists.
 
@@ -140,4 +168,5 @@ class ViewDetail(BaseModel):
             "bounds": bounds,
             "layer_bands_created": self.layer_bands_created,
             "layer_bands_reason": self.layer_bands_reason,
+            "routing": self.routing_summary(),
         }
