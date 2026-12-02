@@ -1423,7 +1423,7 @@ Parameters:
 
 Returns counts for added nodes, added connections, relocated containment connections, skipped relationships, and remaining unused relationships. Coverage views created or reused by the tool are marked with the `mcp:relationship_coverage_view=true` property.
 
-A view is recognized as the generated coverage view by that marker property, or by an exact match against the `coverage_view_name` you passed on this call — never by its name merely containing the word `coverage`. Your own "Data Coverage Analysis" view is laid out, banded, and validated exactly like any other authored view. The marker survives a native `archi` round trip; the Open Group exchange format (`archimate`) does not preserve view properties at all, so after an exchange reload pass the same `coverage_view_name` to have the view re-adopted and re-marked.
+A view is recognized as the generated coverage view by that marker property, or by an exact match against the `coverage_view_name` you passed on this call — never by its name merely containing the word `coverage`. Your own "Data Coverage Analysis" view is laid out, banded, and validated exactly like any other authored view. The marker is a view property and survives a round trip through both export formats, native `archi` and Open Group exchange (`archimate`), so a reloaded coverage view is recognized without passing `coverage_view_name` again. (Releases pinned to pyArchimate 1.12 dropped view properties from exchange exports; a file exported by one of those has lost the marker, so pass the same `coverage_view_name` once to have that view re-adopted and re-marked.)
 
 Notes in a coverage view are left where they are, and a note connector never consumes a pair row — only real relationships do.
 

@@ -2994,65 +2994,31 @@ class ArchimateModelManager:
         return etree.tostring(root, encoding="unicode", pretty_print=True)
 
     def _sanitize_exchange_output(self, model: Model, content: str) -> str:
-        """Repair the schema-invalid shapes pyArchimate's exchange writer emits.
+        """Repair the schema-invalid shape pyArchimate's exchange writer emits.
 
-        Two separate defects, both still present in 1.12.0, both of the
-        same class — an IDREF pointing at an identifier the document
-        never declares:
+        Every view connection is written as
+        `xsi:type="Relationship" relationshipRef="…"`, including a
+        diagram-only note line, whose `ref` is a synthetic id that is
+        deliberately not in `model.rels_dict`: an IDREF pointing at an
+        identifier the document never declares. Still true in 2.3.x; see
+        `_rewrite_note_connectors_as_lines` for the repair.
 
-        1. View-level properties are written as `propertyDefinitionRef`
-           without a matching `<propertyDefinition>`.
-        2. Every view connection is written as
-           `xsi:type="Relationship" relationshipRef="…"`, including a
-           diagram-only note line, whose `ref` is a synthetic id that is
-           deliberately not in `model.rels_dict`.
-
-        See `_strip_dangling_view_properties` and
-        `_rewrite_note_connectors_as_lines` for what each repair does.
+        Up to 1.12.x this also dropped view-property references that had
+        no `<propertyDefinition>`. The 2.x writer declares them, so that
+        repair was removed (ARC-065.04) and view properties now survive
+        an exchange round trip; `_dangling_exchange_idrefs` in the tests
+        is what would catch an upstream regression.
         """
         # Trusted input: parses XML this process just generated.
         root = etree.fromstring(content.encode("utf-8"))
         namespace = root.tag.split("}")[0].lstrip("{")
-        properties_changed = self._strip_dangling_view_properties(root, namespace)
-        connectors_changed = self._rewrite_note_connectors_as_lines(
-            root,
-            namespace,
-            model,
-        )
-        if not (properties_changed or connectors_changed):
+        if not self._rewrite_note_connectors_as_lines(root, namespace, model):
             return content
         return etree.tostring(
             root,
             encoding="unicode",
             pretty_print=True,
         )
-
-    @staticmethod
-    def _strip_dangling_view_properties(root: Any, namespace: str) -> bool:
-        """Drop dangling view-property references from exchange XML.
-
-        pyArchimate's exchange writer (still true in 1.12.0) emits
-        `propertyDefinitionRef` entries for view-level properties but
-        never declares them in `<propertyDefinitions>`, producing
-        schema-invalid XML that no reader (including pyArchimate's own)
-        accepts. Until fixed upstream, strip the dangling references so
-        exchange exports stay valid; view properties remain fully
-        preserved in the native `archi` format.
-        """
-        defined = {
-            definition.get("identifier")
-            for definition in root.iter(f"{{{namespace}}}propertyDefinition")
-        }
-        changed = False
-        for prop in list(root.iter(f"{{{namespace}}}property")):
-            ref = prop.get("propertyDefinitionRef")
-            if ref and ref not in defined:
-                parent = prop.getparent()
-                parent.remove(prop)
-                changed = True
-                if len(parent) == 0:
-                    parent.getparent().remove(parent)
-        return changed
 
     def _rewrite_note_connectors_as_lines(
         self,

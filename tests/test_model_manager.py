@@ -3079,6 +3079,36 @@ def _dangling_exchange_idrefs(content):
     return dangling
 
 
+def test_exchange_round_trip_keeps_view_properties_and_the_coverage_marker():
+    """pyArchimate 2.x declares view property definitions, so nothing is stripped.
+
+    Up to 1.12.x the exchange writer left view properties undeclared and
+    the export dropped them, so the coverage view could only be
+    recognized again by passing `coverage_view_name` (decision-008).
+    """
+    manager = ArchimateModelManager()
+    manager.create_new_model("View Property Round Trip")
+    component = manager.add_archimate_element("Billing", "ApplicationComponent")
+    service = manager.add_archimate_element("Invoicing", "ApplicationService")
+    manager.add_archimate_relationship(component.uuid, service.uuid, "Realization")
+    authored = manager.create_view("Authored View")
+    authored.prop("team", "payments")
+    manager.ensure_all_relationships_in_views(coverage_view_name="Custom Coverage")
+
+    content = manager.get_model_content_as_string(output_format="archimate")
+
+    assert _dangling_exchange_idrefs(content) == {}
+    reloaded = ArchimateModelManager()
+    reloaded.load_model_from_string(content)
+    views = {view.name: view for view in reloaded.list_views()}
+    assert views["Authored View"].prop("team") == "payments"
+    assert layout_module.is_coverage_view(views["Authored View"]) is False
+    # Recognized by the marker alone: the name is not passed again.
+    coverage = views["Custom Coverage"]
+    assert coverage.prop(COVERAGE_VIEW_PROPERTY_KEY) == COVERAGE_VIEW_PROPERTY_VALUE
+    assert layout_module.is_coverage_view(coverage) is True
+
+
 def test_exchange_export_declares_every_idref_it_references():
     """The default export format must not carry an unresolvable IDREF.
 
