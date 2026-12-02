@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-A Model Context Protocol (MCP) server for ArchiMate enterprise-architecture modeling, built on FastMCP and backed by the `pyArchimate` library (pinned to `~=1.12.0`). The server manages **one in-memory ArchiMate model per process** (the "active model"); every tool and resource operates on it. Creating or loading a model replaces the current one.
+A Model Context Protocol (MCP) server for ArchiMate enterprise-architecture modeling, built on FastMCP and backed by the `pyArchimate` library (pinned to `~=2.3.0`). The server manages **one in-memory ArchiMate model per process** (the "active model"); every tool and resource operates on it. Creating or loading a model replaces the current one.
 
 ## Commands
 
@@ -23,7 +23,7 @@ uv run mcp dev pyarchimate_mcp_server/server.py     # run with MCP Inspector
 
 The `mcp` console script behind `mcp dev` / `mcp install` comes from the **dev-only** `mcp[cli]` extra (see Dependency pins); `uv sync` installs dev groups by default, so it works from a clone but is not a runtime dependency.
 
-Pytest options live in `pyproject.toml` (`testpaths = tests`, `-v --tb=short`). Ruff uses line length 88, target py310, and a broad rule selection — always run `uv run ruff check` after changes. `[tool.ruff.format]` excludes `*.md` on purpose (ruff >=0.16 reformats Python blocks inside Markdown, including docs and Backlog task files) — do not remove that exclusion. Two lint settings are likewise deliberate: `COM812` is in `ignore` because ruff's own formatter warns the rule conflicts with it, so do not move it back into `select`; and `PLC0415` is per-file-ignored for `tests/*`, where imports sit inside test bodies on purpose, after monkeypatching module state.
+Pytest options live in `pyproject.toml` (`testpaths = tests`, `-v --tb=short`). Ruff uses line length 88, target py311 (pyArchimate 2.x requires Python 3.11+), and a broad rule selection — always run `uv run ruff check` after changes. `[tool.ruff.format]` excludes `*.md` on purpose (ruff >=0.16 reformats Python blocks inside Markdown, including docs and Backlog task files) — do not remove that exclusion. Two lint settings are likewise deliberate: `COM812` is in `ignore` because ruff's own formatter warns the rule conflicts with it, so do not move it back into `select`; and `PLC0415` is per-file-ignored for `tests/*`, where imports sit inside test bodies on purpose, after monkeypatching module state.
 
 ## Architecture
 
@@ -134,13 +134,13 @@ The pin *shapes* in `pyproject.toml` are deliberate and differ per package:
 
 - `mcp>=1.28.1,<2.0.0` — an explicit range, deliberately **not** a three-part `~=`. `~=1.21.1` silently capped the SDK for eight months; do not reintroduce that shape. The `<2` ceiling follows upstream's own v1/v2 branch split (v2 renames `FastMCP` to `MCPServer` and moves low-level `Server` handlers to constructor params).
 - The `[cli]` extra is **dev-only** (`[dependency-groups].dev`), not a runtime dependency. The whole SDK import surface is two lines in `mcp_app.py` (`FastMCP`, `ToolAnnotations`), so dropping the extra keeps `uvx mcp-archimate` installs lean; nothing in the package or tests imports typer/rich/click.
-- `pyArchimate~=1.12.0` — deliberately a three-part `~=` (1.12.x only), *unlike* `mcp`. `layout.py` imports pyArchimate's **internal** layout surface (`ObstacleMap`, `Rectangle`, `RoutingConfig` from `pyArchimate.view.layout`), which carries no stability guarantee, so every minor bump earns an evaluation task rather than arriving silently.
+- `pyArchimate~=2.3.0` — deliberately a three-part `~=` (2.3.x only), *unlike* `mcp`. 2.x also raised the Python floor to 3.11 (`enum.StrEnum`); `requires-python`, ruff's target and the CI matrix follow it. `layout.py` imports pyArchimate's **internal** layout surface (`ObstacleMap`, `Rectangle`, `RoutingConfig` from `pyArchimate.view.layout`), which carries no stability guarantee, so every minor bump earns an evaluation task rather than arriving silently.
 
-### pyArchimate 1.12.x API constraints
+### pyArchimate API constraints (pinned 2.3.x)
 
-The manager is written against specific pyArchimate 1.12.x patterns — documented in detail in `docs/TECHNICAL_ARCHITECTURE.md`. Key points:
+The manager is written against specific pyArchimate patterns (established on 1.12.x, unchanged in 2.3.x) — documented in detail in `docs/TECHNICAL_ARCHITECTURE.md`. Key points:
 
-- Create concepts with `model.add(concept_type=..., name=...)` and `model.add_relationship(rel_type=..., source=..., target=...)`. Calls like `model.add_element()`, `model.get_elem()`, `model.add_view()` **do not exist** in this version.
+- Create concepts with `model.add(concept_type=..., name=...)` and `model.add_relationship(rel_type=..., source=..., target=...)`. Calls like `model.add_element()`, `model.get_elem()`, `model.add_view()` **do not exist** in 1.12.x or 2.3.x.
 - Relationship types use pyArchimate names *without* the `Relationship` suffix (`Serving`, `Assignment`, `Influence`).
 - `model.read(path)` needs a filesystem path — a temp file is used for string content.
 - Native Archi export works on a *copy* of the model so writer compatibility adjustments never mutate the active model; folder IDs are stabilized so repeated exports diff cleanly; `influenceStrength` is rewritten to Archi's native `strength` attribute; `AndJunction`/`OrJunction` are converted to Archi's single `Junction` concept with a `type="and"/"or"` attribute; pyArchimate viewpoint slugs are rewritten to Archi's canonical viewpoint ids (`ARCHI_VIEWPOINT_ID_BY_SLUG`); top-level folder labels match stock Archi ("Technology & Physical", "Implementation & Migration"). Exchange (`archimate`) exports are sanitized to drop dangling view-property references (pyArchimate's exchange writer — still true in 1.12.0 — emits `propertyDefinitionRef` for view properties without declaring them, which is schema-invalid). **Never write to stdout anywhere in the server**: stdio transport uses stdout as the JSON-RPC channel; stray prints corrupt framing and hang clients (use `logging`, which goes to stderr).

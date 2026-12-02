@@ -2576,7 +2576,7 @@ class ArchimateModelManager:
                         try:
                             self.add_connection_to_view(view_id, new_relationship.uuid)
                             reconnected_view_ids.append(view_id)
-                        except ModelOperationError:  # noqa: PERF203
+                        except ModelOperationError:
                             continue
                 applied.append(
                     {

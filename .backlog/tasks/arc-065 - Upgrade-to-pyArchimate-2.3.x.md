@@ -1,0 +1,35 @@
+---
+id: ARC-065
+title: Upgrade to pyArchimate 2.3.x
+status: To Do
+assignee: []
+created_date: '2026-12-02T13:57:56Z'
+labels: []
+dependencies: []
+priority: high
+type: task
+ordinal: 46000
+---
+
+## Description
+
+<!-- SECTION:DESCRIPTION:BEGIN -->
+pyArchimate 2.3.0 is on PyPI (2.0.0 through 2.3.0 shipped since our 1.12.x pin). The pin is a three-part `~=1.12.0` on purpose (decision-006): `layout.py` imports pyArchimate's internal layout surface, so every upgrade gets an evaluation first. This task tracks that evaluation's outcome and the migration, on branch `pyArchimate2.3.x`.
+
+Compatibility check run on 2026-12-02 (throwaway venvs, Python 3.12, same tests): 1.12.4 → 222 passed; 2.3.0 → 206 passed, 16 failed. No imported symbol was removed or renamed; the upstream API change is additive. The failures come from two behaviour changes only:
+
+- `LayoutConfig.grid_size` default 240 → 80, and `assign_grid_cells` now widens a column/row for nodes larger than a cell (upstream "feature 018"). 14 failures.
+- `displace_collinear_segments` gained `obstacles` and `can_move_endpoint`; by default it no longer moves a connection's first/last segment. 2 failures.
+
+Other findings: 2.x requires Python >=3.11 (uses `enum.StrEnum`); the exchange writer now declares view property definitions (our `_strip_dangling_view_properties` workaround is now destructive); `auto_route` now routes (the reason in decision-011 no longer holds). The note-line exchange rewrite is still needed. Upstream license is unchanged (GPL-3.0-only in both versions).
+
+The subtasks below split the work; this parent is done when the branch passes the whole suite on 2.3.x and ships.
+<!-- SECTION:DESCRIPTION:END -->
+
+## Acceptance Criteria
+<!-- AC:BEGIN -->
+- [ ] #1 pyproject.toml pins pyArchimate to the 2.3.x series and uv.lock resolves 2.3.x
+- [ ] #2 uv run pytest and uv run ruff check pass on the branch against pyArchimate 2.3.x
+- [ ] #3 CI is green on every Python version the project declares
+- [ ] #4 CHANGELOG.md records the upgrade, the new Python floor, and any user-visible layout or export change
+<!-- AC:END -->

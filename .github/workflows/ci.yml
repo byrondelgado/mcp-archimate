@@ -25,7 +25,7 @@ jobs:
           enable-cache: true
 
       # Deliberately not part of the test matrix. Ruff's target-version is
-      # pinned to py310 in pyproject.toml, so the result cannot differ between
+      # pinned to py311 in pyproject.toml, so the result cannot differ between
       # interpreters — running it four times would only cost time.
       - run: uv sync --all-groups
       - run: uv run ruff check
@@ -37,9 +37,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # pyArchimate declares >=3.10,<3.15, so 3.13 is the current ceiling
-        # worth testing. `requires-python` is >=3.10, so 3.10 must stay.
-        python-version: ["3.10", "3.11", "3.12", "3.13"]
+        # pyArchimate 2.x declares >=3.11,<3.15, so 3.13 is the current ceiling
+        # worth testing. `requires-python` is >=3.11, so 3.11 must stay.
+        python-version: ["3.11", "3.12", "3.13"]
     steps:
       - uses: actions/checkout@v7
 

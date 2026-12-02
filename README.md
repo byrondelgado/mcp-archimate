@@ -55,7 +55,7 @@ pipx run mcp-archimate
 pip install mcp-archimate
 ```
 
-Requires Python 3.10 or newer.
+Requires Python 3.11 or newer.
 
 ## Connect it to a client
 
