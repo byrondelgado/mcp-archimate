@@ -1,9 +1,11 @@
 ---
 id: ARC-065
 title: Upgrade to pyArchimate 2.3.x
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@claude'
 created_date: '2026-12-02T13:57:56Z'
+updated_date: '2026-12-02T15:29:49Z'
 labels: []
 dependencies: []
 priority: high
@@ -28,8 +30,15 @@ The subtasks below split the work; this parent is done when the branch passes th
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 pyproject.toml pins pyArchimate to the 2.3.x series and uv.lock resolves 2.3.x
-- [ ] #2 uv run pytest and uv run ruff check pass on the branch against pyArchimate 2.3.x
+- [x] #1 pyproject.toml pins pyArchimate to the 2.3.x series and uv.lock resolves 2.3.x
+- [x] #2 uv run pytest and uv run ruff check pass on the branch against pyArchimate 2.3.x
 - [ ] #3 CI is green on every Python version the project declares
-- [ ] #4 CHANGELOG.md records the upgrade, the new Python floor, and any user-visible layout or export change
+- [x] #4 CHANGELOG.md records the upgrade, the new Python floor, and any user-visible layout or export change
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+CHANGELOG [Unreleased] now records the pin, the Python 3.11 floor, the pyarchimate engine change (grid 160, wide nodes accepted, refusal details key oversized_nodes -> protruding_nodes, remedy "internal"), exchange exports keeping view properties, auto_route_view and the routing switch. Stale import lists fixed in pyproject.toml comment and decisions 006/013.
+CI replicated locally before push: ruff check/format, pytest on 3.11/3.12/3.13 (236 each), uv build --no-sources, sdist hygiene clean, wheel installs, stdio smoke test 46 tools. ARC-065.03 work was superseded by ARC-065.07 (router removed). ARC-065.08 remains open as follow-up.
+<!-- SECTION:NOTES:END -->

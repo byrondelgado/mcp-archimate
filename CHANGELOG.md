@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+Upgrade to pyArchimate 2.3.
+
+**Breaking, twice:** Python 3.11 is now the minimum; and a refused
+`layout_engine="pyarchimate"` layout reports `error.details.protruding_nodes`
+instead of `error.details.oversized_nodes`. See Changed.
+
 ### Added
 
 - **`auto_route_view`** re-routes every connection of one view with
@@ -25,6 +31,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **pyArchimate 2.3.x, and Python 3.11 or later.** The pin moves from
+  `pyArchimate~=1.12.0` to `pyArchimate~=2.3.0`, still deliberately limited to
+  one minor series because the server uses pyArchimate's internal layout
+  module. pyArchimate 2.x requires Python 3.11, so Python 3.10 is no longer
+  supported; CI covers 3.11 to 3.13.
+- **The `pyarchimate` layout engine accepts wide nodes and Groupings.**
+  pyArchimate 2.3 widens a grid column or row for a node larger than one cell,
+  so such views no longer overlap and are no longer refused. The grid is now
+  fixed by the server at 160px rather than inherited from pyArchimate, whose
+  default moved from 240px to 80px in 2.x and would have left too little room
+  to route between nodes. The engine still refuses one case: a view where a
+  child node sticks out of its parent's rectangle (only possible in imported
+  content), which upstream placement cannot see. **Breaking for callers that
+  read the refusal details:** they are now in `error.details.protruding_nodes`
+  (each with the node's own `bounds` and its `subtree_bounds`) instead of
+  `error.details.oversized_nodes`, and `error.details.remedy` is `"internal"`.
+- **Exchange (`archimate`) exports keep view properties.** The pyArchimate 2.x
+  writer declares them, so they are no longer stripped. View properties
+  survive an exchange round trip, including the marker that identifies the
+  generated coverage view: after reloading an
+  exchange file, the coverage view is recognized again without passing
+  `coverage_view_name`. Files exported by earlier versions still lack it.
 - **`auto_layout_view` routes connections with pyArchimate's router**, the same
   one `auto_route_view` uses, instead of the MCP's own. Compared on identical
   placements, it never drew a line through a node on any test view (the old

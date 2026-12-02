@@ -17,9 +17,9 @@ the SDK import surface is two lines in `mcp_app.py` — `FastMCP` and
 improvement.
 
 **`pyArchimate` is the opposite case.** `layout.py` imports its *internal* layout
-surface — `ObstacleMap`, `Rectangle`, `RoutingConfig`, `LayoutConfig`,
-`auto_layout` and `displace_collinear_segments` from `pyArchimate.view.layout` —
-which carries no stability guarantee whatsoever. A minor bump can and does move
+surface — `LayoutConfig`, `RoutingConfig`, `auto_layout` and `auto_route` from
+`pyArchimate.view.layout` (until ARC-065.07 also `ObstacleMap`, `Rectangle` and
+`displace_collinear_segments`) — which carries no stability guarantee whatsoever. A minor bump can and does move
 things this project reaches into.
 
 The 1.12 → 2.3 evaluation (ARC-065, 2026-12-02) proved the point. No imported
