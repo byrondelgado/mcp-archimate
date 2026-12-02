@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-12-02T13:57:56Z'
-updated_date: '2026-12-02T15:29:49Z'
+updated_date: '2026-12-02T15:30:04Z'
 labels: []
 dependencies: []
 priority: high
@@ -41,4 +41,6 @@ The subtasks below split the work; this parent is done when the branch passes th
 <!-- SECTION:NOTES:BEGIN -->
 CHANGELOG [Unreleased] now records the pin, the Python 3.11 floor, the pyarchimate engine change (grid 160, wide nodes accepted, refusal details key oversized_nodes -> protruding_nodes, remedy "internal"), exchange exports keeping view properties, auto_route_view and the routing switch. Stale import lists fixed in pyproject.toml comment and decisions 006/013.
 CI replicated locally before push: ruff check/format, pytest on 3.11/3.12/3.13 (236 each), uv build --no-sources, sdist hygiene clean, wheel installs, stdio smoke test 46 tools. ARC-065.03 work was superseded by ARC-065.07 (router removed). ARC-065.08 remains open as follow-up.
+
+AC #3 blocked on access: origin is byrondelgado/mcp-archimate, where the xmayeur account has READ permission only, no fork exists, and ci.yml runs only on pull_request or pushes to dev/main. Branch pyArchimate2.3.x is committed locally (HEAD 316be17), not pushed.
 <!-- SECTION:NOTES:END -->
