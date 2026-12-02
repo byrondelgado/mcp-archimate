@@ -171,7 +171,7 @@ uv pip install --python /tmp/check/bin/python \
   --extra-index-url https://pypi.org/simple/ \
   --index-strategy unsafe-best-match \
   mcp-archimate
-uv run python scripts/smoke_test_mcp.py /tmp/check/bin/mcp-archimate --expect-tools 45
+uv run python scripts/smoke_test_mcp.py /tmp/check/bin/mcp-archimate --expect-tools 46
 ```
 
 The `--extra-index-url` and `--index-strategy` are needed because dependencies

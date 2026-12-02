@@ -145,7 +145,7 @@ Workflow tools (agent-facing):
 - `get_usage_guide()`
 - `inspect_active_model(*, include_semantic_validation=True, include_orphans=True, sample_limit=10)`
 
-The registered surface is 45 tools, 6 resources, 3 resource templates, and 4 prompts. Every tool declares `ToolAnnotations` from the shared constants in `mcp_app.py`: 17 read-only, 10 additive, 10 idempotent, 8 destructive.
+The registered surface is 46 tools, 6 resources, 3 resource templates, and 4 prompts. Every tool declares `ToolAnnotations` from the shared constants in `mcp_app.py`: 17 read-only, 10 additive, 10 idempotent, 8 destructive.
 
 ### Response detail levels
 

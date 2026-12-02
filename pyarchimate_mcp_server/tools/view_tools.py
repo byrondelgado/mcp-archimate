@@ -435,10 +435,10 @@ async def auto_layout_view(
               alignment, and no ArchiMate lane ordering (its own layer
               classification misplaces SystemSoftware, Artifact, Path,
               Equipment, Facility, Material, Contract, Representation
-              and ImplementationEvent). Best for flat views of
-              default-sized nodes. It has no collision detection, so a
-              view whose nodes do not fit its grid cell is refused
-              rather than silently overlapped — see Errors.
+              and ImplementationEvent). It widens its grid for large
+              nodes, but a child node sticking out of its parent's
+              rectangle could overlap a neighbour, so such a view is
+              refused rather than silently overlapped — see Errors.
 
     Returns:
         Success envelope with the laid-out view in `data`. Under
@@ -497,6 +497,67 @@ async def auto_layout_view(
             view_detail.model_dump()
             if detail_level == "full"
             else view_detail.summary()
+        )
+        return success_response(payload, message)
+    except ArchiMateMCPError as exc:
+        return error_response(str(exc), exc.code, exc.details)
+
+
+@mcp.tool(annotations=IDEMPOTENT_TOOL)
+async def auto_route_view(view_id: str, detail: str = "summary") -> dict[str, Any]:
+    """Re-route a view's connections with pyArchimate's router; nodes stay put.
+
+    Use this to recompute connection paths on a view whose placement you
+    want to keep — a hand-tuned or imported layout — without the node
+    re-placement `auto_layout_view` always does. Every connection is
+    routed as an orthogonal polyline around the nodes by pyArchimate's
+    own `auto_route`, not by the MCP router `auto_layout_view` uses.
+
+    It replaces the bendpoints of every connection it routes, including
+    any you placed by hand. It never moves or resizes a node. Diagram
+    notes stay where they are and routes avoid them. Nodes that contain
+    other nodes (Groupings, layer bands, a Node holding a Device) are
+    not obstacles, so routes may cross them to reach their members.
+
+    Repeating the call on an unchanged view gives the same routes.
+    Calling `auto_layout_view` afterwards re-routes with the MCP router,
+    discarding these routes.
+
+    Args:
+        view_id: ID of the view whose connections to route.
+        detail: `summary` (default) or `full`.
+
+    Returns:
+        Success envelope. `data` has `view_id`, `view_name`,
+        `connection_count`, `routed_count`, `skipped_count`,
+        `skipped_connection_ids` (connections pyArchimate could not route
+        and left with their previous bendpoints), and `warnings`
+        (pyArchimate's own messages, e.g. a connection that needed a
+        fallback route or still crosses a node). `detail="full"` adds
+        `routed_connection_ids`.
+
+    Errors:
+        `ViewNotFoundError` (returned as `ModelOperationError`) when
+            `view_id` is unknown; the model is unchanged.
+        `ModelOperationError` for an unknown `detail` level, or when
+            pyArchimate's router fails. On a router failure the view is
+            restored exactly, so it is never left half re-routed.
+    """
+    try:
+        model_manager = _model_manager()
+        detail_level = model_manager.normalize_detail_level(detail)
+        outcome = model_manager.auto_route_view(view_id)
+        routed = outcome.pop("routed_connection_ids")
+        payload = {
+            **outcome,
+            "routed_count": len(routed),
+            "skipped_count": len(outcome["skipped_connection_ids"]),
+        }
+        if detail_level == "full":
+            payload["routed_connection_ids"] = routed
+        message = (
+            f"Routed {len(routed)} of {outcome['connection_count']} "
+            "connection(s) with pyArchimate auto_route."
         )
         return success_response(payload, message)
     except ArchiMateMCPError as exc:

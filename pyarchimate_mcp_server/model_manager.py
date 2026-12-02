@@ -496,6 +496,34 @@ class ArchimateModelManager:
             result["quality_report"] = gate_report or self.build_quality_report()
         return result
 
+    def auto_route_view(self, view_id: str) -> dict[str, Any]:
+        """Re-route every connection of a view with pyArchimate's `auto_route`.
+
+        The explicit alternative to the MCP's own router, which runs as
+        the epilogue of `auto_layout_view`. Routing only: node positions
+        and sizes are never changed, so a hand-tuned or imported layout
+        keeps its placement and only its connection paths are recomputed.
+        Every existing bendpoint of a routed connection is replaced; a
+        connection upstream skips keeps the bendpoints it had.
+
+        On an upstream failure the view is restored exactly and
+        `ModelOperationError` is raised, so it is never left half
+        re-routed.
+        """
+        self._require_model()
+        if not isinstance(view_id, str) or not view_id.strip():
+            msg = "View ID must be a non-empty string."
+            raise ViewNotFoundError(msg)
+        view = self.get_view_by_id(view_id.strip())
+        if view is None:
+            msg = f"View with ID '{view_id}' not found."
+            raise ViewNotFoundError(msg)
+        try:
+            outcome = layout.route_connections_with_pyarchimate(view)
+        except RuntimeError as exc:
+            raise ModelOperationError(str(exc)) from exc
+        return {"view_id": view.uuid, "view_name": view.name, **outcome}
+
     def render_view_to_svg_file(self, view_id: str, path: str) -> dict[str, Any]:
         """Render one view to a standalone SVG file and return its metadata.
 

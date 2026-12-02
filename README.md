@@ -10,7 +10,7 @@ validate and export real [ArchiMate](https://www.opengroup.org/archimate-forum/a
 models — the kind that open in [Archi](https://www.archimatetool.com/) and survive
 a round trip.
 
-It exposes 45 tools, 9 resources and 4 guided prompts over stdio. The agent
+It exposes 46 tools, 9 resources and 4 guided prompts over stdio. The agent
 describes architecture; the server enforces what ArchiMate actually permits,
 lays out the diagrams, and writes the file.
 
@@ -249,7 +249,7 @@ have to read this server's source code to work out how to use it.
 | | |
 | --- | --- |
 | **Model** (17 tools) | create, load, export, metadata, quality reports, TOGAF readiness |
-| **Views** (12 tools) | create views, add nodes, auto-layout, layer bands, diagram notes, SVG rendering |
+| **Views** (13 tools) | create views, add nodes, auto-layout, connection re-routing, layer bands, diagram notes, SVG rendering |
 | **Relationships** (7 tools) | create, validate, compatibility lookup, intent-based recommendation, deterministic repair |
 | **Elements** (4 tools) | add, update, delete, query |
 | **Workflow** (3 tools) | usage guide, load-and-inspect, inspect active model |

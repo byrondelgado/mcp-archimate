@@ -33,6 +33,7 @@ The ArchiMate MCP server exposes ArchiMate model operations over MCP:
 - Higher-level generation: create a full model from a structured JSON specification with rollback on failure.
 - Validation and summaries: validate visual references, validate semantics, summarize model/view contents, count by type, and list orphan elements.
 - Data export: export a native `.archimate` file, return XML content, or export elements and relationships as CSV strings.
+- Connection routing on its own: re-route a view's connections with pyArchimate's router without moving any node (`auto_route_view`).
 - Visual review: render one view to an SVG file (`render_view_to_svg_file`) so a person can see the diagram without Archi. SVG is a rendering, not a model format — it is not importable into Archi and does not replace the two export formats.
 
 The server currently manages one active model per server process. Creating or loading a model replaces the current active model. Model state is kept in memory until a client exports it with `export_model_to_file` or `export_model_content`.
@@ -1710,6 +1711,52 @@ Both views hold the same three elements and come out placed differently in one c
 
 Layout is deterministic and idempotent under both engines, so the comparison is stable and repeatable.
 
+#### `auto_route_view`
+
+Re-route every connection of one view with **pyArchimate's own router** (`auto_route`), leaving every node exactly where it is. Use it on a view whose placement you want to keep — one you tuned by hand or imported from Archi — when only the connection paths need work. `auto_layout_view` cannot do that: it always re-places the nodes before routing.
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `view_id` | string | required | View whose connections to route. |
+| `detail` | string | `"summary"` | `"summary"` or `"full"`; `"full"` adds `routed_connection_ids`. |
+
+What it does and does not touch:
+
+- **Nodes never move or resize.** That is checked after the call, not assumed; if a node did move, the view is restored and the call fails.
+- **Every routed connection's bendpoints are replaced**, including bendpoints you placed by hand. A connection pyArchimate could not route keeps the bendpoints it had and is listed in `skipped_connection_ids`.
+- **Notes stay put and are obstacles**: routes go around them.
+- **Nodes that contain other nodes are not obstacles** — Groupings, layer bands, a Node holding a Device — because their members' connections have to get in and out. Nested nodes themselves are obstacles at their real position on the canvas.
+- **On a router failure the view is restored exactly** and the call returns an error, so a view is never left half re-routed.
+
+This is a different router from the one `auto_layout_view` uses (the MCP's own obstacle-map router with collinear separation and a dense-view simplification). Calling `auto_layout_view` afterwards re-routes with the MCP router and discards these routes. Repeating `auto_route_view` on an unchanged view reproduces the same routes.
+
+```json
+{ "view_id": "id-10c655c596da4d0b8bc9a1dd763ba3d2" }
+```
+
+```json
+{
+  "status": "success",
+  "message": "Routed 2 of 2 connection(s) with pyArchimate auto_route.",
+  "data": {
+    "view_id": "id-10c655c596da4d0b8bc9a1dd763ba3d2",
+    "view_name": "Payment Overview",
+    "connection_count": 2,
+    "skipped_connection_ids": [],
+    "warnings": [
+      "auto_route: connection id-e268133a42e44d93bc89cb5ee20f750a routed with node clearance relaxed to 0",
+      "auto_route: connection id-ae0249dcc815496e81c7e38b71cf7392 routed with node clearance relaxed to 0"
+    ],
+    "routed_count": 2,
+    "skipped_count": 0
+  }
+}
+```
+
+`warnings` are pyArchimate's own messages, passed through unchanged. "Node clearance relaxed to 0" means the route was found by letting it run right along a node edge — common in a tight layout and harmless. "Orthogonal fallback applied" and "still crosses a node" mean that connection's route is a compromise worth looking at with [`render_view_to_svg_file`](#render_view_to_svg_file).
+
+Errors: an unknown `view_id` returns `ViewNotFoundError` and leaves the model unchanged; an unknown `detail`, or a router failure, returns `ModelOperationError`.
+
 #### `render_view_to_svg_file`
 
 Render one view to an SVG file so a **human** can look at the diagram without installing Archi. The rendering reproduces the layout the server already produced: labeled layer bands, wrapped lanes, per-type arrowheads, relationship labels (including `Influence (++)`), and the routed bendpoints — whichever layout engine placed the nodes.
@@ -2136,7 +2183,7 @@ Confirm the server itself is fine by talking to it directly:
 npx @modelcontextprotocol/inspector uvx mcp-archimate
 ```
 
-If the Inspector lists 45 tools, the server is working and the problem is in the
+If the Inspector lists 46 tools, the server is working and the problem is in the
 client configuration.
 
 ### The Server Seems To Hang When I Run It

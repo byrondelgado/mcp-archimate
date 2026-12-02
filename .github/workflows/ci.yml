@@ -88,7 +88,7 @@ jobs:
       - name: Smoke test the MCP surface over stdio
         run: >
           uv run python scripts/smoke_test_mcp.py
-          /tmp/verify/bin/mcp-archimate --expect-tools 45
+          /tmp/verify/bin/mcp-archimate --expect-tools 46
 
       - uses: actions/upload-artifact@v7
         with:

@@ -4,6 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 from lxml import etree
+from pyArchimate.view.layout import LayoutResult
 from pyArchimate.viewpoint_registry import STANDARD_VIEWPOINTS
 
 from pyarchimate_mcp_server import layout as layout_module
@@ -4166,3 +4167,235 @@ def test_repair_preserving_relationship_ids_still_works():
 
     assert result["applied_count"] == 1
     assert "id-keep-me" in manager.get_active_model().rels_dict
+
+
+# --- auto_route_view: pyArchimate's own router, routing only (ARC-065.06) ---
+
+
+def _bendpoint_snapshot(view):
+    return {
+        connection.uuid: [(point.x, point.y) for point in connection.bendpoints]
+        for connection in view.conns
+    }
+
+
+def _drawn_route_enters(connection, rect):
+    points = _polyline(connection)
+    return any(
+        layout_module.segment_enters_rectangle(
+            layout_module.Point(*first),
+            layout_module.Point(*second),
+            rect,
+        )
+        for first, second in pairwise(points)
+    )
+
+
+def test_auto_route_view_routes_every_connection_and_never_moves_a_node():
+    manager, view = _build_shared_corridor_model()
+    manager.auto_layout_view(view.uuid)
+    geometry_before = _node_geometry(view)
+
+    outcome = manager.auto_route_view(view.uuid)
+
+    assert _node_geometry(view) == geometry_before
+    assert outcome["connection_count"] == len(view.conns)
+    assert sorted(outcome["routed_connection_ids"]) == sorted(
+        connection.uuid for connection in view.conns
+    )
+    assert outcome["skipped_connection_ids"] == []
+    # Upstream routes around nodes rather than through them.
+    assert _node_interior_crossings(view, _bendpoint_polylines(view)) == 0
+
+
+def test_auto_route_view_is_idempotent():
+    manager, view = _build_shared_corridor_model()
+    manager.auto_layout_view(view.uuid)
+
+    manager.auto_route_view(view.uuid)
+    first = _bendpoint_snapshot(view)
+    manager.auto_route_view(view.uuid)
+
+    assert _bendpoint_snapshot(view) == first
+
+
+def test_auto_route_view_avoids_nested_nodes_at_their_canvas_position():
+    """Children are obstacles at their real (absolute) position; parents are not."""
+    manager = ArchimateModelManager()
+    manager.create_new_model("Nested Routing Test")
+    left = manager.add_archimate_element("Left", "ApplicationComponent")
+    right = manager.add_archimate_element("Right", "ApplicationComponent")
+    host = manager.add_archimate_element("Host", "Node")
+    device = manager.add_archimate_element("Device", "Device")
+    relationship = manager.add_archimate_relationship(left.uuid, right.uuid, "Flow")
+    view = manager.create_view("Nested Routing View")
+    manager.add_node_to_view(view.uuid, left.uuid, x=0, y=200, width=160, height=80)
+    manager.add_node_to_view(view.uuid, right.uuid, x=900, y=200, width=160, height=80)
+    host_node = manager.add_node_to_view(
+        view.uuid, host.uuid, x=300, y=40, width=440, height=400
+    )
+    # The child sits squarely on the straight line between the endpoints.
+    child = host_node.add(
+        ref=manager.get_element_by_id(device.uuid), x=440, y=200, w=160, h=80
+    )
+    manager.add_connection_to_view(view.uuid, relationship.uuid)
+    connection = view.conns[0]
+    child_rect = layout_module.Rectangle(
+        float(child.x), float(child.y), float(child.w), float(child.h)
+    )
+    assert _drawn_route_enters(connection, child_rect), (
+        "fixture: the unrouted line must cross the nested child"
+    )
+
+    outcome = manager.auto_route_view(view.uuid)
+
+    assert outcome["routed_connection_ids"] == [connection.uuid]
+    assert not _drawn_route_enters(connection, child_rect)
+
+
+def test_auto_route_view_keeps_notes_in_place_and_routes_around_them():
+    manager = ArchimateModelManager()
+    manager.create_new_model("Note Routing Test")
+    left = manager.add_archimate_element("Left", "ApplicationComponent")
+    right = manager.add_archimate_element("Right", "ApplicationComponent")
+    relationship = manager.add_archimate_relationship(left.uuid, right.uuid, "Flow")
+    view = manager.create_view("Note Routing View")
+    manager.add_node_to_view(view.uuid, left.uuid, x=0, y=200, width=160, height=80)
+    manager.add_node_to_view(view.uuid, right.uuid, x=700, y=200, width=160, height=80)
+    manager.add_connection_to_view(view.uuid, relationship.uuid)
+    note = manager.add_note_to_view(
+        view.uuid, "Owned by payments", x=340, y=190, width=180, height=100
+    )
+    note_node = _view_node_by_id(view, note["node_id"])
+    note_rect = layout_module.Rectangle(
+        float(note_node.x),
+        float(note_node.y),
+        float(note_node.w),
+        float(note_node.h),
+    )
+    flow = next(conn for conn in view.conns if conn.ref == relationship.uuid)
+    assert _drawn_route_enters(flow, note_rect), "fixture: note must block the line"
+
+    manager.auto_route_view(view.uuid)
+
+    assert (note_node.x, note_node.y) == (340, 190)
+    assert not _drawn_route_enters(flow, note_rect)
+
+
+def test_auto_route_view_does_not_treat_layer_bands_as_obstacles():
+    """A band encloses its members; as an obstacle it would box in every anchor."""
+    manager = ArchimateModelManager()
+    manager.create_new_model("Band Routing Test")
+    view = _make_two_layer_view(manager)
+    manager.auto_layout_view(view.uuid)
+    assert [node for node in view.nodes if node.cat == "Container"]
+
+    outcome = manager.auto_route_view(view.uuid)
+
+    assert outcome["skipped_connection_ids"] == []
+    # A relaxed clearance is fine in a tight banded layout; a fallback or a
+    # route still crossing a node is what a boxed-in anchor would produce.
+    assert not [
+        warning
+        for warning in outcome["warnings"]
+        if "fallback" in warning or "still crosses" in warning
+    ]
+    assert all(connection.bendpoints for connection in view.conns)
+
+
+def test_auto_route_view_reports_a_connection_upstream_did_not_rewrite(
+    monkeypatch,
+):
+    """Skipped connections are told apart by what upstream rewrote, not by text."""
+    manager, view = _build_shared_corridor_model(stacks=2)
+    manager.auto_layout_view(view.uuid)
+    before = _bendpoint_snapshot(view)
+    first, *rest = view.conns
+
+    def route_only_the_first(route_view, _config):
+        first.remove_all_bendpoints()
+        first.add_bendpoint(layout_module.Point(1.0, 2.0))
+        return LayoutResult(
+            success=True,
+            view_id=route_view.uuid,
+            algorithm_used="auto_route",
+            elements_processed=0,
+            connections_processed=1,
+            layout_time_ms=0.0,
+            warnings=["auto_route: something about the others"],
+        )
+
+    monkeypatch.setattr(layout_module, "auto_route", route_only_the_first)
+
+    outcome = manager.auto_route_view(view.uuid)
+
+    assert outcome["routed_connection_ids"] == [first.uuid]
+    assert outcome["skipped_connection_ids"] == [conn.uuid for conn in rest]
+    assert outcome["warnings"] == ["auto_route: something about the others"]
+    for connection in rest:
+        assert _bendpoint_snapshot(view)[connection.uuid] == before[connection.uuid]
+    # The tracking wrapper never outlives the call.
+    assert "remove_all_bendpoints" not in vars(first)
+
+
+def test_auto_route_view_restores_the_view_when_upstream_fails(monkeypatch):
+    """Upstream can fail after clearing bendpoints; the view must not stay half done."""
+    manager, view = _build_shared_corridor_model(stacks=2)
+    manager.auto_layout_view(view.uuid)
+    bendpoints_before = _bendpoint_snapshot(view)
+    geometry_before = _node_geometry(view)
+    assert any(bendpoints_before.values()), "fixture must start with bendpoints"
+
+    def fail_half_way(route_view, _config):
+        for connection in route_view.conns[: len(route_view.conns) // 2]:
+            connection.remove_all_bendpoints()
+        route_view.nodes[0].x += 500
+        return LayoutResult(
+            success=False,
+            view_id=route_view.uuid,
+            algorithm_used="auto_route",
+            elements_processed=0,
+            connections_processed=0,
+            layout_time_ms=0.0,
+            error_message="boom",
+        )
+
+    monkeypatch.setattr(layout_module, "auto_route", fail_half_way)
+
+    with pytest.raises(ModelOperationError, match="boom"):
+        manager.auto_route_view(view.uuid)
+
+    assert _bendpoint_snapshot(view) == bendpoints_before
+    assert _node_geometry(view) == geometry_before
+
+
+def test_auto_route_view_refuses_a_node_move_even_on_success(monkeypatch):
+    manager, view = _build_shared_corridor_model(stacks=2)
+    manager.auto_layout_view(view.uuid)
+    geometry_before = _node_geometry(view)
+
+    def move_a_node(route_view, _config):
+        route_view.nodes[0].x += 40
+        return LayoutResult(
+            success=True,
+            view_id=route_view.uuid,
+            algorithm_used="auto_route",
+            elements_processed=0,
+            connections_processed=0,
+            layout_time_ms=0.0,
+        )
+
+    monkeypatch.setattr(layout_module, "auto_route", move_a_node)
+
+    with pytest.raises(ModelOperationError, match=r"moved \d+ node"):
+        manager.auto_route_view(view.uuid)
+
+    assert _node_geometry(view) == geometry_before
+
+
+def test_auto_route_view_rejects_an_unknown_view():
+    manager = ArchimateModelManager()
+    manager.create_new_model("Unknown View Routing Test")
+
+    with pytest.raises(ViewNotFoundError):
+        manager.auto_route_view("id-no-such-view")

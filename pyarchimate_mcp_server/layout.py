@@ -32,6 +32,7 @@ from pyArchimate.view.layout import (
     Rectangle,
     RoutingConfig,
     auto_layout,
+    auto_route,
     displace_collinear_segments,
 )
 
@@ -854,6 +855,95 @@ def layout_nodes_pyarchimate(view: PyArchimateView) -> None:
         detail = result.error_message or "unknown error"
         msg = f"pyArchimate auto_layout failed for view '{view.name}': {detail}"
         raise RuntimeError(msg)
+
+
+def route_connections_with_pyarchimate(view: PyArchimateView) -> dict[str, Any]:
+    """Re-route every connection of a view with pyArchimate's `auto_route`.
+
+    The opt-in alternative to this module's own router, exposed by the
+    `auto_route_view` tool. Routing only: `allow_node_move` is pinned to
+    False, so no node is moved or resized, and that is verified rather
+    than trusted.
+
+    Upstream reports skipped connections only through free-text warnings
+    and never says which connections it rewrote, so each connection's
+    `remove_all_bendpoints` is wrapped for the duration of the call:
+    upstream clears exactly the connections it is about to rewrite, and
+    leaves a skipped one's existing bendpoints in place.
+
+    Upstream swallows exceptions into `LayoutResult(success=False)`, and
+    it can fail after clearing some bendpoints, so every bendpoint is
+    snapshotted first and restored on failure: the view is never left
+    half re-routed. Raises `RuntimeError` on failure.
+    """
+    connections = list(view.conns)
+    nodes = view_nodes_recursive(view)
+    node_geometry = [(node, (node.x, node.y, node.w, node.h)) for node in nodes]
+    saved_bendpoints = [
+        (connection, [Point(point.x, point.y) for point in connection.bendpoints])
+        for connection in connections
+    ]
+    rewritten: set[str] = set()
+
+    def track(connection: Any) -> None:
+        original = connection.remove_all_bendpoints
+
+        def tracked_remove_all_bendpoints() -> None:
+            rewritten.add(connection.uuid)
+            original()
+
+        connection.remove_all_bendpoints = tracked_remove_all_bendpoints
+
+    for connection in connections:
+        track(connection)
+    try:
+        result = auto_route(view, RoutingConfig(allow_node_move=False))
+    finally:
+        for connection in connections:
+            vars(connection).pop("remove_all_bendpoints", None)
+
+    moved = [
+        node.uuid
+        for node, before in node_geometry
+        if (node.x, node.y, node.w, node.h) != before
+    ]
+    if result.success and not moved:
+        return {
+            "connection_count": len(connections),
+            "routed_connection_ids": [
+                connection.uuid
+                for connection in connections
+                if connection.uuid in rewritten
+            ],
+            "skipped_connection_ids": [
+                connection.uuid
+                for connection in connections
+                if connection.uuid not in rewritten
+            ],
+            "warnings": list(result.warnings),
+        }
+
+    # Parents before children: moving a parent shifts its descendants, so
+    # the children's own (absolute) coordinates must be written last.
+    for node, (x, y, width, height) in node_geometry:
+        node.x, node.y, node.w, node.h = x, y, width, height
+    for connection, points in saved_bendpoints:
+        connection.remove_all_bendpoints()
+        for point in points:
+            connection.add_bendpoint(point)
+    if not result.success:
+        detail = result.error_message or "unknown error"
+        msg = (
+            f"pyArchimate auto_route failed for view '{view.name}': {detail}. "
+            "The view was restored."
+        )
+    else:
+        msg = (
+            f"pyArchimate auto_route moved {len(moved)} node(s) in view "
+            f"'{view.name}' although node moves were disabled; the view was "
+            "restored."
+        )
+    raise RuntimeError(msg)
 
 
 def view_connection_density(view: PyArchimateView) -> float:

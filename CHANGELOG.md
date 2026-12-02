@@ -5,6 +5,21 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- **`auto_route_view`** re-routes every connection of one view with
+  pyArchimate's own router (`auto_route`, usable since pyArchimate 2.3) and never
+  moves or resizes a node. Use it to recompute connection paths on a view whose
+  placement you want to keep — hand-tuned or imported from Archi — which
+  `auto_layout_view` cannot do because it always re-places nodes first. It
+  replaces the bendpoints of every connection it routes; a connection
+  pyArchimate cannot route keeps its bendpoints and is listed in
+  `skipped_connection_ids`. Notes stay put and are routed around. On a router
+  failure the view is restored exactly. `auto_layout_view` is unchanged and
+  still uses the MCP's own router. The tool count is now 46.
+
 ## [0.8.0] - 2026-07-28
 
 Every change here comes from a field report covering two models built end to end

@@ -13,6 +13,7 @@ from tests.test_model_manager import (
     _assert_placed_on_upstream_grid,
     _build_protruding_child_view,
     _build_rich_fixture_model,
+    _build_shared_corridor_model,
 )
 
 SVG_NS = "{http://www.w3.org/2000/svg}"
@@ -615,3 +616,60 @@ def test_auto_layout_view_reports_bands_declined_by_request_and_engine(monkeypat
     assert opted_out["layer_bands_reason"] == "not_requested"
     assert upstream["layer_bands_created"] == 0
     assert upstream["layer_bands_reason"] == "engine_does_not_support_bands"
+
+
+def test_auto_route_view_tool_summary_and_full_shapes(monkeypatch):
+    manager, view = _build_shared_corridor_model(stacks=2)
+    manager.auto_layout_view(view.uuid)
+    monkeypatch.setattr(view_tools, "_model_manager", lambda: manager)
+
+    summary = asyncio.run(view_tools.auto_route_view(view.uuid))
+    full = asyncio.run(view_tools.auto_route_view(view.uuid, detail="full"))
+
+    assert summary["status"] == "success"
+    data = summary["data"]
+    assert data["view_id"] == view.uuid
+    assert data["connection_count"] == len(view.conns)
+    assert data["routed_count"] + data["skipped_count"] == len(view.conns)
+    assert data["skipped_count"] == len(data["skipped_connection_ids"])
+    assert isinstance(data["warnings"], list)
+    assert "routed_connection_ids" not in data
+    assert sorted(full["data"]["routed_connection_ids"]) == sorted(
+        connection.uuid
+        for connection in view.conns
+        if connection.uuid not in data["skipped_connection_ids"]
+    )
+
+
+def test_auto_route_view_tool_rejects_an_unknown_view_and_changes_nothing(
+    monkeypatch,
+):
+    manager, view = _build_shared_corridor_model(stacks=2)
+    manager.auto_layout_view(view.uuid)
+    monkeypatch.setattr(view_tools, "_model_manager", lambda: manager)
+    before = manager.get_model_content_as_string(output_format="archi")
+
+    response = asyncio.run(view_tools.auto_route_view("id-no-such-view"))
+
+    assert response["status"] == "error"
+    assert response["error"]["code"] == "ViewNotFoundError"
+    assert manager.get_model_content_as_string(output_format="archi") == before
+
+
+def test_auto_route_view_tool_rejects_a_bad_detail_before_routing(monkeypatch):
+    manager, view = _build_shared_corridor_model(stacks=2)
+    manager.auto_layout_view(view.uuid)
+    monkeypatch.setattr(view_tools, "_model_manager", lambda: manager)
+    before = {
+        connection.uuid: [(p.x, p.y) for p in connection.bendpoints]
+        for connection in view.conns
+    }
+
+    response = asyncio.run(view_tools.auto_route_view(view.uuid, detail="verbose"))
+
+    assert response["status"] == "error"
+    assert response["error"]["code"] == "ModelOperationError"
+    assert {
+        connection.uuid: [(p.x, p.y) for p in connection.bendpoints]
+        for connection in view.conns
+    } == before
