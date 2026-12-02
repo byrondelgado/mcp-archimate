@@ -1517,9 +1517,11 @@ What `pyarchimate` gives up:
 
 Upstream's layer classifier is naive substring matching and puts nine of the 63 supported element types in the wrong band: `SystemSoftware`, `Artifact`, `Path`, `Equipment`, `Facility` and `Material` fall into a catch-all bucket instead of Technology; `Contract` and `Representation` instead of Business; and `ImplementationEvent` is treated as Business. It also collapses Motivation, Strategy, Implementation, Physical, Grouping and Junction into a single bucket — four bands total, not one per layer.
 
-**The suitability guard.** Upstream places nodes on a fixed grid without ever reading their width or height, so it has no collision detection: it is overlap-free only while every node fits inside one grid cell (240 px today). A node one pixel over that budget produces overlapping rectangles, and upstream still reports success with no warnings. Because an agent caller cannot see the diagram, the server checks first and **refuses** rather than returning a corrupt view as a success. The check uses each top-level node's full subtree bounding box.
+**Grid size.** The server places with a 160 px grid cell, set explicitly rather than taken from pyArchimate (whose default changed from 240 to 80 in 2.x). A node larger than one cell widens its whole column or row to enough whole cells to keep a 40 px gap, so wide nodes and grown Groupings no longer overlap their neighbours. A default 160x80 node is one of them: it takes two columns (320 px) and one row (160 px).
 
-*What a refusal leaves behind.* The guard runs before any **placement** is written, so the view is never left half laid out — no node is ever moved to a grid position and then abandoned. It does **not** run before the shared prologue. On a view that needs repair, the prologue has already nested Grouping members and grown the Grouping to fit them, and those are real coordinate changes that survive the refusal. Measured: on a flat view the refusal changes nothing at all; on a view with a Grouping whose three members were still loose, the refusal left the members nested and the Grouping resized from 160x80 to 720x180. The prologue is idempotent, so an immediately repeated call changes nothing further. If you need the view untouched, do not call `auto_layout_view` at all.
+**The suitability guard.** Upstream places only top-level nodes and sizes each column and row from the node's own rectangle. A child node that sticks out past its parent's edge is invisible to that sizing and can land on a neighbour, and upstream still reports success with no warnings. Because an agent caller cannot see the diagram, the server checks first and **refuses** such a view rather than returning a corrupt one as a success. This only happens with imported content: a Grouping is grown around its members before placement, so the case is a child of a non-Grouping parent (a Device inside a Node, say) or a nested note that was dragged past the parent's edge in Archi.
+
+*What a refusal leaves behind.* The guard runs before any **placement** is written, so the view is never left half laid out — no node is ever moved to a grid position and then abandoned. It does **not** run before the shared prologue. On a view that needs repair, the prologue may already have nested Grouping members, grown the Grouping to fit them and normalized node sizes, and those changes survive the refusal. The prologue is idempotent, so an immediately repeated call changes nothing further. If you need the view untouched, do not call `auto_layout_view` at all.
 
 **Performance — measure before you choose it.** The placement step itself is a few times faster (0.073 ms vs 0.264 ms on a 43-node view), but a call to `auto_layout_view` is dominated by the shared routing epilogue, which runs under both engines. The end-to-end result therefore depends on how much work the resulting geometry gives the router, and it can go either way:
 
@@ -1531,7 +1533,7 @@ Upstream's layer classifier is naive substring matching and puts nine of the 63 
 
 Below the dense-routing threshold, `pyarchimate`'s airier placement gives the router *more* work, not less (30 of 42 connections routed instead of 25, over longer corridors), so the call gets slower overall. Past the threshold bendpoints are stripped, routing is nearly free, and the placement difference finally shows through. Treat speed as a property of your view, not of the engine.
 
-Use `pyarchimate` for: flat views whose nodes all fit a 240x240 cell (the default 160x80 node size qualifies), with no Groupings and no need for layer bands; very large generated views past the dense-routing threshold, where the placement cost dominates; and as a fast second-opinion placement to eyeball with `render_view_to_svg_file`. For anything with a Grouping, anything wanting ArchiMate lanes or bands, and anything with wide nodes, `internal` is better — and on a mid-density view it is also faster.
+Use `pyarchimate` for: views with no need for layer bands or ArchiMate lane order; very large generated views past the dense-routing threshold, where the placement cost dominates; and as a fast second-opinion placement to eyeball with `render_view_to_svg_file`. It now accepts wide nodes and Groupings without overlap, but for anything wanting ArchiMate lanes or bands, or connected nodes aligned to each other, `internal` is better — and on a mid-density view it is also faster.
 
 The former optional `graphviz` engine was removed in an earlier release and is not coming back; requesting it returns an error naming the supported engines.
 
@@ -1582,19 +1584,17 @@ Nodes with `element_id: null` are diagram-only: here, the layer bands, with real
       { "element_name": "Customer", "element_type": "BusinessActor",
         "parent_node_id": null, "x": 20, "y": 20, "width": 160, "height": 80 },
       { "element_name": "Handle Payment", "element_type": "BusinessProcess",
-        "parent_node_id": null, "x": 260, "y": 20, "width": 160, "height": 80 },
+        "parent_node_id": null, "x": 340, "y": 20, "width": 160, "height": 80 },
       { "element_name": "Payment Engine", "element_type": "ApplicationComponent",
-        "parent_node_id": null, "x": 20, "y": 500, "width": 160, "height": 80 }
+        "parent_node_id": null, "x": 20, "y": 340, "width": 160, "height": 80 }
     ]
   }
 }
 ```
 
-No band nodes, nothing nested, and coordinates snapped to the 240 px grid — the row pitch is 240 for an 80 px node, so the diagram is airier than `internal`. Connections are still routed by the MCP.
+No band nodes, nothing nested, and coordinates snapped to the 160 px grid. Each 160 px-wide node takes two columns, so the column pitch is 320; upstream also leaves an empty row between its layer buckets, which is why the Application node lands two rows down. The diagram is airier than `internal`. Connections are still routed by the MCP.
 
-**3. The guard — a valid engine on an unsuitable view.** Two things commonly trip it: a node added with an explicit oversize, and a `Grouping` that the layout has grown to hold its members.
-
-The simplest reproduction is a single wide node. Add one with `add_node_to_view(view_id, element_id, width=300, height=90)`, then:
+**3. The guard — a valid engine on an unsuitable view.** A child node sticking out of its parent's rectangle. Views built through this server do not produce one; an imported Archi file can. Here a `SystemSoftware` node nested in a `Node` extends 160 px past the Node's right edge:
 
 ```json
 {
@@ -1606,16 +1606,16 @@ The simplest reproduction is a single wide node. Add one with `add_node_to_view(
 ```json
 {
   "status": "error",
-  "message": "Layout engine 'pyarchimate' cannot lay out view 'Payments Domain': 1 node(s) exceed the upstream 240px grid cell. The upstream engine has no collision detection and would overlap them. Use layout_engine=\"internal\" (the default) for this view.",
+  "message": "Layout engine 'pyarchimate' cannot lay out view 'Hosting': 1 node(s) have child nodes outside their own rectangle. The upstream engine sizes its grid from each node's own box and would overlap them with their neighbours. Use layout_engine=\"internal\" (the default) for this view.",
   "error": {
     "code": "ModelOperationError",
     "details": {
-      "grid_size": 240,
-      "oversized_nodes": [
-        { "node_id": "id-667bc25df45a46a3b2ef63c51cd5defe",
-          "element_id": "id-557ad8b999e9498c8097c319e02cf418",
-          "element_name": "Customer Relationship Mgmt",
-          "width": 300.0, "height": 90.0 }
+      "protruding_nodes": [
+        { "node_id": "id-796c424c43054e99ab80f5a0c33750ec",
+          "element_id": "id-0a0e27b41003410282274fe2d3dd3eb0",
+          "element_name": "Kubernetes Cluster",
+          "bounds": { "x": 40.0, "y": 40.0, "w": 200.0, "h": 120.0 },
+          "subtree_bounds": { "x": 40.0, "y": 40.0, "w": 360.0, "h": 120.0 } }
       ],
       "remedy": "internal"
     }
@@ -1623,32 +1623,7 @@ The simplest reproduction is a single wide node. Add one with `add_node_to_view(
 }
 ```
 
-A `Grouping` trips it without anyone asking for an odd size. A Grouping with three `Composition` members is grown to 720x180 by the shared prologue, which is already three cells wide:
-
-```json
-{
-  "status": "error",
-  "message": "Layout engine 'pyarchimate' cannot lay out view 'Payments Domain': 2 node(s) exceed the upstream 240px grid cell. The upstream engine has no collision detection and would overlap them. Use layout_engine=\"internal\" (the default) for this view.",
-  "error": {
-    "code": "ModelOperationError",
-    "details": {
-      "grid_size": 240,
-      "oversized_nodes": [
-        { "node_id": "id-b1ab5bbf63db4f2586ce6d2c42c2879e",
-          "element_id": "id-f2f7e173deb54d2c8f03de3227beee85",
-          "element_name": "Payments Domain", "width": 720.0, "height": 180.0 },
-        { "node_id": "id-1fc9a839075247449224d10b0a6b783e",
-          "element_id": "id-124cd581a4684b94a256d1370f2e1a1a",
-          "element_name": "Customer Relationship Mgmt",
-          "width": 300.0, "height": 90.0 }
-      ],
-      "remedy": "internal"
-    }
-  }
-}
-```
-
-The exact width scales with the member count, so expect a different number, not these literal pixels. In practice **a view with any non-trivial Grouping is refused**, which is the honest summary of when this engine is usable at all. Retry the same call with `"layout_engine": "internal"` and it lays out normally — no placement was written, though see *What a refusal leaves behind* above for what the prologue may already have repaired.
+`bounds` is the node's own rectangle and `subtree_bounds` covers it and every descendant; the difference is the protrusion. Retry the same call with `"layout_engine": "internal"` and it lays out normally — no placement was written, though see *What a refusal leaves behind* above for what the prologue may already have repaired. Alternatively, move the child back inside its parent in Archi.
 
 **4. An invalid engine name — did-you-mean suggestions.**
 

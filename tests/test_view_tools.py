@@ -9,7 +9,11 @@ from pyarchimate_mcp_server.model_manager import (
     ArchimateModelManager,
 )
 from pyarchimate_mcp_server.tools import model_tools, view_tools
-from tests.test_model_manager import _build_rich_fixture_model
+from tests.test_model_manager import (
+    _assert_placed_on_upstream_grid,
+    _build_protruding_child_view,
+    _build_rich_fixture_model,
+)
 
 SVG_NS = "{http://www.w3.org/2000/svg}"
 
@@ -392,11 +396,7 @@ def test_auto_layout_view_tool_accepts_the_pyarchimate_engine(monkeypatch):
 
     assert response["status"] == "success"
     nodes = response["data"]["nodes"]
-    assert sorted((node["x"], node["y"]) for node in nodes) == [
-        (20, 20),
-        (20, 500),
-        (260, 20),
-    ]
+    _assert_placed_on_upstream_grid(view.nodes, expected_count=len(nodes))
     # No layer bands: every node still maps to a real element.
     assert all(node["element_id"] for node in nodes)
 
@@ -416,9 +416,7 @@ def test_auto_layout_view_tool_reports_engine_suggestions(monkeypatch):
 
 def test_auto_layout_view_tool_surfaces_the_suitability_guard(monkeypatch):
     manager, _ = _flat_engine_fixture(monkeypatch)
-    wide = manager.add_archimate_element("Wide Platform", "Node")
-    view = manager.create_view("Wide View")
-    manager.add_node_to_view(view.uuid, wide.uuid, width=400, height=90)
+    view = _build_protruding_child_view(manager, parent_type="Node")
 
     response = asyncio.run(
         view_tools.auto_layout_view(view.uuid, layout_engine="pyarchimate"),
@@ -427,10 +425,9 @@ def test_auto_layout_view_tool_surfaces_the_suitability_guard(monkeypatch):
     assert response["status"] == "error"
     assert response["error"]["code"] == "ModelOperationError"
     details = response["error"]["details"]
-    assert details["grid_size"] > 0
     assert details["remedy"] == "internal"
-    assert [node["element_name"] for node in details["oversized_nodes"]] == [
-        "Wide Platform",
+    assert [node["element_name"] for node in details["protruding_nodes"]] == [
+        "Platform",
     ]
 
 
@@ -460,11 +457,7 @@ def test_export_tools_apply_the_pyarchimate_engine_to_every_view(monkeypatch):
 
     assert response["status"] == "success"
     assert response["data"]["layout_engine"] == "pyarchimate"
-    assert sorted((node.x, node.y) for node in view.nodes) == [
-        (20, 20),
-        (20, 500),
-        (260, 20),
-    ]
+    _assert_placed_on_upstream_grid(view.nodes, expected_count=3)
 
 
 def test_export_model_to_file_applies_the_pyarchimate_engine(tmp_path, monkeypatch):
@@ -483,11 +476,7 @@ def test_export_model_to_file_applies_the_pyarchimate_engine(tmp_path, monkeypat
     assert response["status"] == "success"
     assert response["data"]["layout_engine"] == "pyarchimate"
     assert target.exists()
-    assert sorted((node.x, node.y) for node in view.nodes) == [
-        (20, 20),
-        (20, 500),
-        (260, 20),
-    ]
+    _assert_placed_on_upstream_grid(view.nodes, expected_count=3)
     # The engine is a per-call choice: it must not reach the written file.
     assert "pyarchimate" not in target.read_text(encoding="utf-8").lower()
 

@@ -3551,33 +3551,33 @@ class ArchimateModelManager:
     def _require_pyarchimate_layout_is_safe(self, view: PyArchimateView) -> None:
         """Refuse an upstream layout that would silently overlap nodes.
 
-        pyArchimate's `assign_grid_cells` never reads node width or
-        height: it hands out unique cells `grid_size` apart and trusts
-        every node to fit. One node a single pixel over that budget
-        produces overlapping rectangles, reported as success with no
-        warnings. An agent caller cannot see the diagram, so the only
-        honest option is to refuse before touching any coordinate.
+        Since pyArchimate 2.x, upstream widens a grid track for any node
+        larger than one cell, so a node that stays inside its own
+        rectangle can never collide. What it still cannot see is a
+        descendant sticking out past its parent's rectangle: it sizes
+        tracks from the parent's own `w`/`h`, so the protrusion can land
+        on a neighbour, reported as success with no warnings. An agent
+        caller cannot see the diagram, so the only honest option is to
+        refuse before touching any coordinate.
 
         Overlaps would also break routing: an anchor landing inside a
         neighbour makes the corridor search fail, silently degrading
         every connection to a dogleg.
         """
-        oversized = layout.oversized_nodes_for_pyarchimate(view)
-        if not oversized:
+        protruding = layout.protruding_nodes_for_pyarchimate(view)
+        if not protruding:
             return
-        grid_size = int(layout.pyarchimate_grid_size())
         msg = (
             f"Layout engine 'pyarchimate' cannot lay out view '{view.name}': "
-            f"{len(oversized)} node(s) exceed the upstream {grid_size}px grid "
-            f"cell. The upstream engine has no collision detection and would "
-            f'overlap them. Use layout_engine="internal" (the default) for '
-            f"this view."
+            f"{len(protruding)} node(s) have child nodes outside their own "
+            f"rectangle. The upstream engine sizes its grid from each node's "
+            f"own box and would overlap them with their neighbours. Use "
+            f'layout_engine="internal" (the default) for this view.'
         )
         raise ModelOperationError(
             msg,
             {
-                "grid_size": grid_size,
-                "oversized_nodes": oversized,
+                "protruding_nodes": protruding,
                 "remedy": "internal",
             },
         )

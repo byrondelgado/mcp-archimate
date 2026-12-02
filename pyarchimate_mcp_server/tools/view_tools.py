@@ -469,9 +469,10 @@ async def auto_layout_view(
             `detail` level, with close matches in
             `error.details.suggestions`.
         `ModelOperationError` when `layout_engine="pyarchimate"` cannot
-            lay the view out safely, with `error.details.grid_size` and
-            `error.details.oversized_nodes`. No placement is written, so
-            the view is never left half laid out, but the shared
+            lay the view out safely (a child node sticks out of its
+            parent's rectangle), with `error.details.protruding_nodes`.
+            No placement is written, so the view is never left half
+            laid out, but the shared
             prologue (Grouping nesting, group sizing) may already have
             repaired it. Retry with `layout_engine="internal"`.
     """

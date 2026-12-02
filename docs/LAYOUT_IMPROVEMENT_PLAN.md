@@ -33,16 +33,16 @@
 >   (`Container`) are still excluded: a band is decoration that must not
 >   deflect a route, whereas a note is ink on the diagram, and a line drawn
 >   through one is as unreadable as a line drawn through an element.
-> - **The upstream suitability guard ignores them.**
->   `oversized_nodes_for_pyarchimate` skips notes — but **not** because
+> - **The upstream suitability guard ignores top-level notes.**
+>   `protruding_nodes_for_pyarchimate` (formerly
+>   `oversized_nodes_for_pyarchimate`) skips them — but **not** because
 >   upstream leaves them alone. Upstream *does* place notes: run
 >   `layout.layout_nodes_pyarchimate` alone on a note pinned at (777, 333) and
->   it comes back at (20, 500). The skip is sound because
+>   it comes back on the grid. The skip is sound because
 >   `restore_note_positions` then throws that placement away, so a note never
->   occupies the cell upstream chose, and because `assign_grid_cells` never
->   reads `w`/`h`, so an oversized note cannot displace anything else either.
->   Refusing a whole layout over a wide note would be a false refusal naming
->   the one node whose upstream placement is guaranteed to be discarded.
+>   occupies the cell upstream chose. A *nested* note still counts toward its
+>   parent's subtree, because it is restored as an offset from the parent and
+>   so travels with it.
 >
 > Layer bands are unaffected in either direction: `add_layer_bands` only ever
 > collected `cat == "Element"` nodes, so a note is never a band member.
@@ -241,9 +241,47 @@
 >    worst 1,410,688 px², the first band swallowing the whole diagram — plus
 >    wrong containment, because `add_layer_bands` reparents via `node.move`.
 >
-> Every pyArchimate 1.x minor bump must re-run the overlap proof, not just
+> Every pyArchimate minor bump must re-run the overlap proof, not just
 > the test suite: `assign_grid_cells` could gain or lose collision handling
 > with no API change at all.
+
+> **Status update (2026-12-02, pyArchimate 2.3.0, ARC-065.02): upstream now
+> has collision handling, and the guard was narrowed to match.** The warning
+> above came true in the safe direction. 2.x changed two things with no API
+> change: `LayoutConfig.grid_size` dropped from 240 to 80, and
+> `apply_node_positions` now widens a column or row for any node larger than
+> one cell, to whole cells plus a 40 px gap. Reading the default at call time,
+> as the old guard did, made it refuse every default 160x80 node.
+>
+> Overlapping top-level node pairs, guard bypassed, measured on 2026-12-02:
+>
+> | Case | 1.12.4 @240 | 2.3.0 @80 | 2.3.0 @160 | 2.3.0 @200 | 2.3.0 @240 |
+> | --- | --- | --- | --- | --- | --- |
+> | 12 default nodes | 0 | 0 | 0 | 0 | 0 |
+> | 20 nodes, width up to 300 | 1 | 0 | 0 | 0 | 0 |
+> | 40 nodes, width up to 420 | 13 | 0 | 0 | 0 | 0 |
+> | 30 nodes + 3 groups | 2 | 0 | 0 | 0 | 0 |
+>
+> Canvas for the 12 default nodes: 1440x720 at 160, 960x880 at 200,
+> 1120x1040 at 240. The engine now sets `grid_size` itself
+> (`layout.PYARCHIMATE_GRID_SIZE = 160`) instead of inheriting it. 200 is the
+> most compact but leaves 40 px between default 160 px nodes, less than two
+> 25 px routing clearances, so no route could pass between neighbours. 240
+> gives the tallest canvas. At 160 a default node takes two columns and one
+> row; on 1.12 that value would overlap (31 pairs in the 40-node case), so it
+> only holds with the 2.3 pin.
+>
+> What upstream still cannot see is a descendant sticking out of its parent:
+> it places only top-level nodes and sizes tracks from the node's own box.
+> Placement is a pure translation (children move with their parent, Grouping
+> children are re-laid by the same deterministic pass, nested notes are
+> restored as offsets), so the protrusion measured before placement is the
+> protrusion after it, and the check stays exact and pre-flight. The prologue
+> grows every Grouping around its members first, so only imported content
+> trips it: children of non-Grouping parents and nested notes. A control test
+> (`test_pyarchimate_guard_is_load_bearing_for_a_protruding_child`) proves that
+> upstream really overlaps such a view when the guard is bypassed. **Do not
+> weaken the guard to a warning** still applies.
 >
 > **Correction (2026-07-26): the "~200x faster" figure was wrong, and the
 > direction can reverse.** It compared upstream `auto_layout` *in isolation*

@@ -10,7 +10,7 @@ fallback).
 
 `layout_nodes_pyarchimate` is the opt-in alternative *placement*
 engine, delegating to pyArchimate's own coarse-grid `auto_layout`. It
-is only safe behind `oversized_nodes_for_pyarchimate`, which is why
+is only safe behind `protruding_nodes_for_pyarchimate`, which is why
 that guard lives here next to it.
 
 Functions operate on pyArchimate view/node/connection objects directly
@@ -732,17 +732,31 @@ def layout_nodes_by_type(  # noqa: PLR0913, PLR0917
     )
 
 
-def pyarchimate_grid_size() -> float:
-    """Return the upstream grid cell size, read at call time.
+PYARCHIMATE_GRID_SIZE = 160.0
 
-    Never hardcode 240 here. `assign_grid_cells` places nodes one
-    `grid_size` apart without ever reading node width/height, so this
-    value is the exact overlap budget the suitability guard checks
-    against. Reading the dataclass keeps the guard correct if upstream
-    retunes the default. (Upstream's own `auto_layout` docstring claims
-    120 while the dataclass says 240.0 — the dataclass is the truth.)
+
+def pyarchimate_layout_config() -> LayoutConfig:
+    """Return the `LayoutConfig` the `pyarchimate` engine runs with.
+
+    `grid_size` is set explicitly rather than inherited: upstream moved
+    its default from 240 to 80 in 2.x. Since 2.x a node larger than one
+    cell widens its column/row to whole cells (keeping a 40px gap), so
+    any value is overlap-free; the value only sets density. 160 was
+    chosen over 240 (taller canvas) and 200 (a 40px gap between default
+    160px nodes, narrower than two 25px routing clearances, so no route
+    could pass between neighbours). A default 160x80 node takes two
+    columns and one row at 160. See decision-003.
     """
-    return float(LayoutConfig().grid_size)
+    return LayoutConfig(grid_size=PYARCHIMATE_GRID_SIZE)
+
+
+def pyarchimate_grid_size() -> float:
+    """Return the grid cell size the `pyarchimate` engine places with.
+
+    Read from the config actually passed to `auto_layout`, so anything
+    reporting the grid can never drift from the placement grid.
+    """
+    return float(pyarchimate_layout_config().grid_size)
 
 
 def node_subtree_bounds(node: Any) -> tuple[float, float, float, float]:
@@ -765,46 +779,54 @@ def node_subtree_bounds(node: Any) -> tuple[float, float, float, float]:
     return left, top, right - left, bottom - top
 
 
-def oversized_nodes_for_pyarchimate(view: PyArchimateView) -> list[dict[str, Any]]:
-    """Return top-level nodes whose subtree cannot fit an upstream grid cell.
+def protruding_nodes_for_pyarchimate(view: PyArchimateView) -> list[dict[str, Any]]:
+    """Return top-level nodes whose subtree sticks out of their own box.
 
-    The upstream engine has no collision detection whatsoever: cells are
-    unique and adjacent cells are exactly `grid_size` apart, so two
-    nodes overlap if and only if some node is wider or taller than
-    `grid_size`. That makes the check exact rather than heuristic — and
-    cheap enough to run before any placement write.
+    This is the one layout upstream (2.3) can still overlap. It places
+    only top-level nodes, and since 2.x it sizes each grid column and
+    row from the node's own `w`/`h`, widening the track to whole cells
+    plus a gap, so nodes that stay inside their own rectangle never
+    collide. A descendant outside its parent's rectangle is invisible
+    to that sizing and can land on a neighbour.
 
-    Notes are excluded, but NOT because upstream leaves them alone — it
-    does place them, and `restore_note_positions` then discards that
-    placement and writes the pinned coordinates back. So a note never
-    occupies the grid cell upstream chose for it, and since
-    `assign_grid_cells` never reads `w`/`h`, an oversized note cannot
-    displace any other node either. Refusing a layout over a wide note
-    would therefore be a false refusal naming the one node whose
-    upstream placement is guaranteed to be thrown away.
+    Checking before placement is exact because placement is a pure
+    translation: setting a parent's `x`/`y` moves its descendants by the
+    same amount, `layout_group_children_for_view` re-lays a group's
+    children with the same deterministic pass, and nested notes are
+    restored as an offset from their parent. So the protrusion measured
+    here is the protrusion after placement.
 
-    A pinned note may still visually overlap a placed element, but that
-    is the caller's chosen coordinate, not a collision this guard exists
-    to catch.
+    By the time this runs, the shared prologue has already grown every
+    Grouping around its lane-placed children, so in practice this
+    catches imported content: children of a non-Grouping parent (a
+    Device inside a Node, an element inside a diagram Group) and nested
+    notes, which Archi lets the user drag past the parent's edge.
+
+    Top-level notes are skipped: upstream places them, but
+    `restore_note_positions` writes the pinned coordinates back, so they
+    never occupy the cell upstream chose. A pinned note may visually
+    overlap a placed element; that is the caller's chosen coordinate,
+    not a collision this guard exists to catch.
     """
-    grid_size = pyarchimate_grid_size()
-    oversized = []
+    protruding = []
     for node in view.nodes:
         if is_note_node(node):
             continue
-        _, _, width, height = node_subtree_bounds(node)
-        if width > grid_size or height > grid_size:
-            concept = node.concept if node.ref else None
-            oversized.append(
-                {
-                    "node_id": node.uuid,
-                    "element_id": node.ref,
-                    "element_name": getattr(concept, "name", None),
-                    "width": width,
-                    "height": height,
-                },
-            )
-    return oversized
+        left, top, width, height = node_subtree_bounds(node)
+        own = (float(node.x), float(node.y), float(node.w), float(node.h))
+        if (left, top, width, height) == own:
+            continue
+        concept = node.concept if node.ref else None
+        protruding.append(
+            {
+                "node_id": node.uuid,
+                "element_id": node.ref,
+                "element_name": getattr(concept, "name", None),
+                "bounds": {"x": own[0], "y": own[1], "w": own[2], "h": own[3]},
+                "subtree_bounds": {"x": left, "y": top, "w": width, "h": height},
+            },
+        )
+    return protruding
 
 
 def layout_nodes_pyarchimate(view: PyArchimateView) -> None:
@@ -816,14 +838,14 @@ def layout_nodes_pyarchimate(view: PyArchimateView) -> None:
     therefore still runs afterwards, unchanged.
 
     Call the suitability guard before this: upstream reports
-    `success=True, warnings=[]` even when it has stacked nodes on top of
-    each other.
+    `success=True, warnings=[]` even when a protruding child has landed
+    on a neighbour.
 
     Never run upstream placement *after* a routing pass. Because it
     preserves waypoints byte-for-byte, moving the nodes underneath them
     strands every bendpoint in empty canvas.
     """
-    result = auto_layout(view, LayoutConfig())
+    result = auto_layout(view, pyarchimate_layout_config())
     if not result.success:
         # Upstream swallows every exception into LayoutResult(success=False)
         # and never raises, so an unchecked call would hand back an

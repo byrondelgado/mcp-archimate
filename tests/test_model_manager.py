@@ -1736,6 +1736,24 @@ def _overlapping_node_pairs(view):
     ]
 
 
+def _assert_placed_on_upstream_grid(nodes, expected_count):
+    """Assert nodes sit on the upstream engine's grid, one cell each.
+
+    Exact coordinates are deliberately not pinned: since pyArchimate 2.x
+    a node larger than one cell widens its whole column or row, so the
+    offsets depend on node sizes as well as the grid. What holds for any
+    grid size is that placement starts at the margin and every
+    coordinate is a whole number of cells away from it.
+    """
+    config = layout_module.pyarchimate_layout_config()
+    points = sorted((node.x, node.y) for node in nodes)
+    assert len(set(points)) == expected_count, "two nodes share a cell"
+    assert points[0] == (config.margin, config.margin)
+    for x, y in points:
+        assert (x - config.margin) % config.grid_size == 0, (x, y)
+        assert (y - config.margin) % config.grid_size == 0, (x, y)
+
+
 def _build_flat_pyarchimate_fixture(manager):
     """Flat view of default-sized nodes: suitable for the upstream engine."""
     actor = manager.add_archimate_element("Customer", "BusinessActor")
@@ -1826,61 +1844,107 @@ def test_pyarchimate_layout_engine_still_routes_connections():
     assert bendpoints > 0, "MCP routing must still bend connections"
 
 
-def test_pyarchimate_layout_engine_refuses_views_with_oversized_nodes():
-    """The guard is the feature: upstream would overlap these silently."""
+def test_pyarchimate_layout_engine_places_nodes_larger_than_a_grid_cell():
+    """Since 2.x upstream widens a track for a large node instead of overlapping."""
     manager = ArchimateModelManager()
-    manager.create_new_model("Upstream Guard Test")
+    manager.create_new_model("Upstream Wide Node Test")
     wide = manager.add_archimate_element("Customer Relationship Mgmt", "Node")
-    narrow = manager.add_archimate_element("Ledger", "ApplicationComponent")
-    view = manager.create_view("Wide View")
-    manager.add_node_to_view(view.uuid, wide.uuid, x=10, y=10, width=300, height=90)
-    manager.add_node_to_view(view.uuid, narrow.uuid, x=400, y=10)
-    geometry_before = _node_geometry(view)
-
-    with pytest.raises(ModelOperationError) as excinfo:
-        manager.auto_layout_view(view.uuid, layout_engine="pyarchimate")
-
-    details = excinfo.value.details
-    # Read from upstream, never hardcoded: an upstream default change
-    # must retune the guard instead of silently invalidating it.
-    assert details["grid_size"] == int(layout_module.pyarchimate_grid_size())
-    assert [node["element_name"] for node in details["oversized_nodes"]] == [
-        "Customer Relationship Mgmt",
+    tall = manager.add_archimate_element("Ledger", "ApplicationComponent")
+    neighbours = [
+        manager.add_archimate_element(f"Service {index}", "ApplicationService")
+        for index in range(4)
     ]
-    assert details["remedy"] == "internal"
-    # Refused before any placement write: the view is left untouched.
-    assert _node_geometry(view) == geometry_before
-    # And the same view still lays out with the default engine.
-    manager.auto_layout_view(view.uuid)
-    assert _node_geometry(view) != geometry_before
+    view = manager.create_view("Wide View")
+    grid_size = layout_module.pyarchimate_grid_size()
+    manager.add_node_to_view(
+        view.uuid, wide.uuid, width=int(grid_size * 2.5), height=90
+    )
+    manager.add_node_to_view(
+        view.uuid, tall.uuid, width=120, height=int(grid_size * 1.5)
+    )
+    for element in neighbours:
+        manager.add_node_to_view(view.uuid, element.uuid)
+
+    manager.auto_layout_view(view.uuid, layout_engine="pyarchimate")
+
+    assert _overlapping_node_pairs(view) == []
 
 
-def test_pyarchimate_guard_measures_the_whole_subtree_not_just_the_parent():
-    """An Archi-imported child can stick out past its parent's rectangle."""
-    manager = ArchimateModelManager()
-    manager.create_new_model("Upstream Subtree Guard Test")
-    group = manager.add_archimate_element("Domain", "Grouping")
-    member = manager.add_archimate_element("Service", "ApplicationService")
+def _build_protruding_child_view(manager, *, parent_type):
+    """A child dragged past its parent's edge — what an Archi import can hold."""
+    parent = manager.add_archimate_element("Platform", parent_type)
+    child = manager.add_archimate_element("Runtime", "SystemSoftware")
+    # Same ArchiMate layer as the parent, so upstream puts them in one row.
+    neighbours = [
+        manager.add_archimate_element(f"Neighbour {index}", "Node")
+        for index in range(2)
+    ]
     view = manager.create_view("Protruding View")
-    group_node = manager.add_node_to_view(
+    parent_node = manager.add_node_to_view(
         view.uuid,
-        group.uuid,
+        parent.uuid,
         x=0,
         y=0,
         width=200,
-        height=200,
+        height=120,
     )
-    # Child protrudes far past the parent box; the parent alone would pass.
-    group_node.add(
-        ref=manager.get_element_by_id(member.uuid),
-        x=100,
-        y=100,
+    # The parent box alone fits a cell; the child sticks far out past it.
+    parent_node.add(
+        ref=manager.get_element_by_id(child.uuid),
+        x=120,
+        y=40,
         w=400,
-        h=80,
+        h=60,
+    )
+    for index, neighbour in enumerate(neighbours):
+        manager.add_node_to_view(view.uuid, neighbour.uuid, x=600 + 200 * index, y=0)
+    return view
+
+
+def test_pyarchimate_guard_refuses_a_child_protruding_from_its_parent():
+    """The one case 2.x still overlaps: tracks are sized from the parent's box."""
+    manager = ArchimateModelManager()
+    manager.create_new_model("Upstream Protrusion Guard Test")
+    view = _build_protruding_child_view(manager, parent_type="Node")
+    geometry_before = _node_geometry(view)
+
+    with pytest.raises(ModelOperationError, match="outside their own") as excinfo:
+        manager.auto_layout_view(view.uuid, layout_engine="pyarchimate")
+
+    details = excinfo.value.details
+    assert [node["element_name"] for node in details["protruding_nodes"]] == [
+        "Platform",
+    ]
+    protruding = details["protruding_nodes"][0]
+    assert protruding["subtree_bounds"]["w"] > protruding["bounds"]["w"]
+    assert details["remedy"] == "internal"
+    # Refused before any placement write.
+    assert _node_geometry(view) == geometry_before
+
+
+def test_pyarchimate_guard_is_load_bearing_for_a_protruding_child(monkeypatch):
+    """Without the guard, upstream really does overlap the protruding child."""
+    manager = ArchimateModelManager()
+    manager.create_new_model("Upstream Protrusion Control Test")
+    view = _build_protruding_child_view(manager, parent_type="Node")
+    monkeypatch.setattr(
+        layout_module, "protruding_nodes_for_pyarchimate", lambda _view: []
     )
 
-    with pytest.raises(ModelOperationError, match="exceed the upstream"):
-        manager.auto_layout_view(view.uuid, layout_engine="pyarchimate")
+    manager.auto_layout_view(view.uuid, layout_engine="pyarchimate")
+
+    assert _overlapping_node_pairs(view) != []
+
+
+def test_pyarchimate_guard_admits_a_grouping_grown_around_its_child():
+    """The prologue grows a Grouping around its members, so nothing protrudes."""
+    manager = ArchimateModelManager()
+    manager.create_new_model("Upstream Grouping Guard Test")
+    view = _build_protruding_child_view(manager, parent_type="Grouping")
+
+    manager.auto_layout_view(view.uuid, layout_engine="pyarchimate")
+
+    assert _overlapping_node_pairs(view) == []
 
 
 def test_pyarchimate_layout_engine_never_adds_layer_bands():
@@ -1983,8 +2047,8 @@ def test_create_model_from_spec_forwards_the_per_view_layout_engine():
 
     view = manager.get_view_by_id(result["view_ids_by_ref"]["overview"])
     assert _overlapping_node_pairs(view) == []
-    # Upstream places on its own coarse grid, starting at margin 20.
-    assert sorted((node.x, node.y) for node in view.nodes) == [(20, 20), (260, 20)]
+    # Upstream places on its own coarse grid, starting at the margin.
+    _assert_placed_on_upstream_grid(view.nodes, expected_count=2)
 
 
 def test_create_model_from_spec_rejects_an_unknown_per_view_layout_engine():
@@ -2531,10 +2595,9 @@ def test_pyarchimate_layout_engine_preserves_note_coordinates():
         y=40,
         connect_to_node_ids=[actor_node.uuid],
     )
-    # A wide note must not trip the upstream suitability guard. Upstream
-    # does place notes, but their pinned coordinates are written back
-    # afterwards, so the cell it chose is discarded — and since it never
-    # reads w/h, an oversized note cannot displace anything else either.
+    # A wide top-level note must not trip the upstream suitability guard.
+    # Upstream does place notes, but their pinned coordinates are written
+    # back afterwards, so the cell it chose is discarded.
     wide = manager.add_note_to_view(
         view.uuid,
         "A deliberately wide annotation",
@@ -2549,10 +2612,10 @@ def test_pyarchimate_layout_engine_preserves_note_coordinates():
 
     assert (note.x, note.y) == (600, 40)
     assert (wide_note.x, wide_note.y) == (900, 600)
-    assert sorted((node.x, node.y) for node in view.nodes if node.cat == "Element") == [
-        (20, 20),
-        (260, 20),
-    ]
+    _assert_placed_on_upstream_grid(
+        [node for node in view.nodes if node.cat == "Element"],
+        expected_count=2,
+    )
 
 
 def _build_view_with_note_nested_in_a_group(
@@ -2563,9 +2626,10 @@ def _build_view_with_note_nested_in_a_group(
 ):
     """A Note dropped inside a Grouping — what Archi writes, and imports.
 
-    Deliberately compact: with the default note size the whole group subtree
-    stays inside the upstream 240px grid cell, so the `pyarchimate`
-    suitability guard admits the view and both engines run on one fixture.
+    With the default note size the note stays inside the group's
+    rectangle, so the `pyarchimate` suitability guard (which refuses only
+    a subtree sticking out of its own box) admits the view and both
+    engines run on one fixture.
     """
     manager = ArchimateModelManager()
     manager.create_new_model("Nested Note Fixture")
