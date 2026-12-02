@@ -111,6 +111,34 @@
 > reverted, so upstream's own `RoutingConfig.min_segment_gap` default of 20
 > leaves roughly twice the overlap (26 -> 14 pairs).
 >
+> **Status update (2026-12-02, pyArchimate 2.3.0, ARC-065.03): upstream grew
+> both hooks, and the MCP now feeds them.** `displace_collinear_segments`
+> gained `obstacles` and `can_move_endpoint`. Its new default freezes every
+> terminal segment — the blanket endpoint pinning rejected above — and the
+> numbers duly collapsed. On the corridor fixture (`_build_shared_corridor_model`,
+> 10 runs each; the route order depends on random uuids, so medians are given,
+> min–max in brackets):
+>
+> | Setup | Overlapping pairs | Overlap span (px) | Interior crossings | Non-orthogonal |
+> | --- | --- | --- | --- | --- |
+> | No separation (baseline) | 23 (20–27) | — | 7 | 2 |
+> | 1.12.4, MCP guards | 7 (3–9) | 4,508 (1,515–5,505) | 7 | 2 |
+> | 2.3.0, no hooks passed | 17.5 (15–20) | 10,998 (10,400–12,625) | 7 | 2 |
+> | **2.3.0, hooks fed by the MCP** | **6 (5–7)** | **2,990 (2,585–3,810)** | 7 | 2 |
+>
+> `endpoint_move_guard` builds `can_move_endpoint` from Guard A's own rule
+> (`anchor_displacement_allowed`), so upstream asks before moving an anchor and
+> gets this repo's answer. `obstacles` receives the routing obstacle
+> rectangles, so upstream flips the sign of a displacement that would enter a
+> node instead of the MCP reverting it — the segment still separates. Both
+> MCP guards stay and remain mutation-tested: upstream knows only node
+> *interiors*, so Guard B is still the only check against the `ObstacleMap`
+> clearance zones (`test_collinear_separation_reverts_a_displacement_into_a_clearance_zone`),
+> and Guard A re-checks every anchor offset whatever upstream does
+> (`test_anchor_filter_drops_an_offset_that_breaks_a_centerline`). Mutations
+> verified on 2.3: dropping the hook, the obstacles, the revert loop or the
+> anchor filter each fail at least one test.
+>
 > **Rejected — `remove_uturn_waypoints`.** Not "no benefit measured" but
 > *benefit impossible*. It removed 0 waypoints and changed 0 polylines in
 > 5/5 trials, every metric byte-identical. A positive control (a hand-made

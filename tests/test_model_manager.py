@@ -802,16 +802,22 @@ def _coordinates(path):
     return [(point.x, point.y) for point in path]
 
 
-def test_collinear_separation_reverts_a_displacement_that_enters_a_node():
-    # Two horizontal segments share the corridor at y=300. Spreading them
-    # pushes one down into a node whose interior starts at y=303.
-    blocker = layout_module.Rectangle(200.0, 301.0, 160.0, 80.0)
+def _shared_corridor_pair():
+    """Two horizontal segments sharing the corridor at y=300."""
     first = _points([(100, 400), (100, 300), (500, 300), (500, 400)])
     second = _points([(150, 200), (150, 300), (450, 300), (450, 200)])
     routed = [
         (_fake_connection(_fake_node(20, 360), _fake_node(420, 360)), first),
         (_fake_connection(_fake_node(70, 160), _fake_node(370, 160)), second),
     ]
+    return first, second, routed
+
+
+def test_collinear_separation_steers_around_a_node_interior():
+    # Spreading the pair pushes one segment down into a node whose
+    # interior starts at y=301.
+    blocker = layout_module.Rectangle(200.0, 301.0, 160.0, 80.0)
+    first, second, routed = _shared_corridor_pair()
 
     unguarded = layout_module.displace_collinear_segments(
         [list(first), list(second)],
@@ -820,7 +826,7 @@ def test_collinear_separation_reverts_a_displacement_that_enters_a_node():
     assert any(
         layout_module.segment_enters_rectangle(path[1], path[2], blocker)
         for path in unguarded
-    ), "without a guard the helper pushes a segment into the node"
+    ), "without obstacles the helper pushes a segment into the node"
 
     separated = layout_module.separate_collinear_connection_segments(
         routed,
@@ -834,9 +840,48 @@ def test_collinear_separation_reverts_a_displacement_that_enters_a_node():
         for path in separated
         for index in range(len(path) - 1)
     )
+    # Given the node, upstream displaces the other way instead of giving
+    # up: the segment is moved, not reverted, and the pair still separates.
+    # (Without `obstacles` the MCP revert would leave it in the corridor.)
+    assert _coordinates(separated[1]) != _coordinates(second)
+    assert separated[0][1].y != separated[1][1].y
+
+
+def test_collinear_separation_reverts_a_displacement_into_a_clearance_zone(
+    monkeypatch,
+):
+    """Upstream only knows node interiors; the MCP also guards clearance."""
+    # The node interior starts at y=328, so neither displaced segment
+    # enters it, but y=305 is within the 25px clearance zone and y=300
+    # is not.
+    blocker = layout_module.Rectangle(200.0, 328.0, 160.0, 80.0)
+    first, second, routed = _shared_corridor_pair()
+    obstacle_map = _obstacle_map([blocker], resolution=1.0)
+    assert not any(
+        obstacle_map.segment_blocked(path[1], path[2]) for path in (first, second)
+    ), "fixture: both original segments must start clear"
+
+    separated = layout_module.separate_collinear_connection_segments(
+        routed,
+        obstacle_map,
+        layout_module.RoutingConfig(),
+        [blocker],
+    )
+
+    assert not any(obstacle_map.segment_blocked(path[1], path[2]) for path in separated)
     # Only the offending displacement is reverted; the other one survives.
     assert _coordinates(separated[1]) == _coordinates(second)
     assert _coordinates(separated[0]) != _coordinates(first)
+
+    # Control: without the MCP revert the segment really lands in the zone.
+    monkeypatch.setattr(layout_module, "revert_offending_offsets", lambda *_args: False)
+    unreverted = layout_module.separate_collinear_connection_segments(
+        routed,
+        obstacle_map,
+        layout_module.RoutingConfig(),
+        [blocker],
+    )
+    assert obstacle_map.segment_blocked(unreverted[1][1], unreverted[1][2])
 
 
 def test_collinear_separation_keeps_node_anchors_on_their_centerlines():
@@ -848,11 +893,22 @@ def test_collinear_separation_keeps_node_anchors_on_their_centerlines():
         (_fake_connection(_fake_node(320, 20), _fake_node(820, 20)), interior_path),
     ]
 
-    unguarded = layout_module.displace_collinear_segments(
+    # Upstream's 2.x default freezes every terminal segment ...
+    frozen = layout_module.displace_collinear_segments(
         [list(anchor_path), list(interior_path)],
         layout_module.COLLINEAR_SEPARATION_GAP,
     )
-    assert unguarded[0][0].y != anchor_path[0].y, (
+    assert frozen[0][0].y == anchor_path[0].y, (
+        "upstream default changed: terminal segments are no longer frozen"
+    )
+    # ... and an endpoint hook that approves everything slides the anchor
+    # off the node centerline, which is what the MCP hook must refuse.
+    permissive = layout_module.displace_collinear_segments(
+        [list(anchor_path), list(interior_path)],
+        layout_module.COLLINEAR_SEPARATION_GAP,
+        can_move_endpoint=lambda *_args: True,
+    )
+    assert permissive[0][0].y != anchor_path[0].y, (
         "without a guard the helper slides the anchor off the node centerline"
     )
 
@@ -866,6 +922,48 @@ def test_collinear_separation_keeps_node_anchors_on_their_centerlines():
     assert _coordinates(separated[0]) == _coordinates(anchor_path)
     assert separated[0][0].y == source.y + (source.h / 2)
     assert _coordinates(separated[1]) != _coordinates(interior_path)
+
+
+def test_anchor_filter_drops_an_offset_that_breaks_a_centerline():
+    """Defence in depth behind the upstream hook: re-checks every anchor offset."""
+    source = _fake_node(100, 100)  # centre (180, 140), exits its right edge
+    path = _points([(305, 140), (700, 140), (700, 300), (900, 300)])
+    routed = [(_fake_connection(source, _fake_node(925, 260)), path)]
+    offsets = {
+        (0, 0): ("h", 5.0),  # moves the anchor in y: off the centerline
+        (0, 1): ("v", 5.0),  # interior segment: untouched by the filter
+    }
+
+    layout_module.drop_anchor_breaking_offsets(
+        routed,
+        offsets,
+        float(layout_module.RoutingConfig().node_clearance),
+    )
+
+    assert offsets == {(0, 1): ("v", 5.0)}
+
+
+def test_collinear_separation_lets_an_anchor_slide_along_its_stub():
+    """The hook approves the one anchor move that keeps the stub straight."""
+    # The source exits through its bottom edge, so the anchor's stub runs
+    # in y: the anchor may only move along y, and only while it keeps the
+    # node clearance.
+    source = _fake_node(100, 100)  # centre (180, 140), bottom edge y=180
+    clearance = float(layout_module.RoutingConfig().node_clearance)
+    anchor = layout_module.Point(180.0, 260.0)  # 80px below the edge
+    guard = layout_module.endpoint_move_guard(
+        [(_fake_connection(source, _fake_node(600, 100)), [anchor])],
+        clearance,
+    )
+
+    # A sideways (x) move takes it off the centerline.
+    assert not guard(0, 0, layout_module.Point(185.0, 260.0))
+    # A move along the stub that keeps the clearance is allowed ...
+    assert guard(0, 0, layout_module.Point(180.0, 250.0))
+    # ... but not one that comes closer than node_clearance to the node.
+    assert not guard(0, 0, layout_module.Point(180.0, 180.0 + clearance - 1))
+    # A diagonal move is never an axis-aligned slide.
+    assert not guard(0, 0, layout_module.Point(185.0, 250.0))
 
 
 def test_anchor_displacement_is_allowed_only_along_the_stub_axis():

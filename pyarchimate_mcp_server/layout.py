@@ -20,6 +20,7 @@ imports from model_manager.
 
 import math
 from collections import defaultdict
+from collections.abc import Callable
 from itertools import pairwise
 from typing import Any, cast
 
@@ -1272,24 +1273,35 @@ def separate_collinear_connection_segments(
 
     Delegates the spreading itself to pyArchimate's
     `displace_collinear_segments`, which is exactly the heavy-band
-    problem, and then wraps it in the two guards it lacks:
+    problem. Since 2.x it takes two hooks, and both are fed from this
+    router's own rules:
 
     * anchors — this router writes the node anchors as the first and
-      last waypoints, so an unguarded displacement slides them off the
-      node centerline and the node-exit stub stops being axis-aligned
-      (i.e. it trades line bands for diagonals). An offset touching an
-      anchor survives only when it moves along that anchor's own stub
-      axis and leaves it outside the node.
-    * obstacles — the helper reasons about other segments and knows
-      nothing about nodes, so it will happily evacuate a crowded
-      corridor straight into one. Any displacement whose segment newly
-      offends is reverted, judged against the same `ObstacleMap` the
-      corridor search already used.
+      last waypoints. Upstream now freezes them unless
+      `can_move_endpoint` approves the move, so the hook applies
+      `anchor_displacement_allowed`: a slide along the anchor's own stub
+      axis that keeps it `node_clearance` outside the node. Without the
+      hook every terminal segment stays in its shared corridor.
+    * obstacles — given the node rectangles, upstream retries a
+      displacement that would enter a node with the opposite sign, and
+      skips it if that is blocked too.
+
+    The MCP guards still run afterwards and are not redundant. Upstream
+    only knows node *interiors*; the revert loop below also judges each
+    segment against the `ObstacleMap` the corridor search used, with its
+    clearance zones, and tracks the two criteria separately. The anchor
+    filter re-checks every offset that touches an anchor, so a change in
+    how upstream calls the hook cannot slide one off its centerline.
     """
     paths = [path for _connection, path in routed]
     if len(paths) < MIN_PATHS_FOR_SEPARATION:
         return [list(path) for path in paths]
-    offsets = collinear_displacement_offsets(paths, COLLINEAR_SEPARATION_GAP)
+    offsets = collinear_displacement_offsets(
+        paths,
+        COLLINEAR_SEPARATION_GAP,
+        obstacles=obstacles,
+        can_move_endpoint=endpoint_move_guard(routed, float(config.node_clearance)),
+    )
     drop_anchor_breaking_offsets(routed, offsets, float(config.node_clearance))
     if not offsets:
         return [list(path) for path in paths]
@@ -1323,9 +1335,43 @@ def segment_axis(first: Point, second: Point) -> str | None:
     return None
 
 
+def endpoint_move_guard(
+    routed: list[tuple[Any, list[Point]]],
+    min_clearance: float,
+) -> Callable[[int, int, Point], bool]:
+    """Build upstream's `can_move_endpoint` hook from this router's anchor rule.
+
+    Upstream calls it as `(connection_index, 0 | -1, new_anchor)`. The
+    move is translated back into the (segment axis, delta) form that
+    `anchor_displacement_allowed` judges: a horizontal terminal segment
+    can only be displaced in y, a vertical one only in x.
+    """
+
+    def can_move_endpoint(path_index: int, end: int, new_anchor: Point) -> bool:
+        connection, path = routed[path_index]
+        node = connection.source if end == 0 else connection.target
+        anchor = path[end]
+        delta_x = new_anchor.x - anchor.x
+        delta_y = new_anchor.y - anchor.y
+        if abs(delta_x) < SEGMENT_AXIS_EPSILON:
+            return anchor_displacement_allowed(
+                node, anchor, "h", delta_y, min_clearance
+            )
+        if abs(delta_y) < SEGMENT_AXIS_EPSILON:
+            return anchor_displacement_allowed(
+                node, anchor, "v", delta_x, min_clearance
+            )
+        return False
+
+    return can_move_endpoint
+
+
 def collinear_displacement_offsets(
     paths: list[list[Point]],
     min_gap: float,
+    *,
+    obstacles: list[Any] | None = None,
+    can_move_endpoint: Callable[[int, int, Point], bool] | None = None,
 ) -> dict[tuple[int, int], tuple[str, float]]:
     """Recover the per-segment displacement upstream proposes, by diffing it.
 
@@ -1336,7 +1382,12 @@ def collinear_displacement_offsets(
     displaced points) is what lets the guards below reject one
     displacement without disturbing the rest of the polyline.
     """
-    displaced = displace_collinear_segments([list(path) for path in paths], min_gap)
+    displaced = displace_collinear_segments(
+        [list(path) for path in paths],
+        min_gap,
+        obstacles=obstacles,
+        can_move_endpoint=can_move_endpoint,
+    )
     offsets: dict[tuple[int, int], tuple[str, float]] = {}
     for path_index, path in enumerate(paths):
         axes = [segment_axis(first, second) for first, second in pairwise(path)]
