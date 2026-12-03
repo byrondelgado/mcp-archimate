@@ -1,11 +1,11 @@
 ---
 id: ARC-065
 title: Upgrade to pyArchimate 2.3.x
-status: In Progress
+status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-02T13:57:56Z'
-updated_date: '2026-12-03T16:48:12Z'
+updated_date: '2026-12-03T16:48:47Z'
 labels: []
 dependencies: []
 priority: high
@@ -50,3 +50,19 @@ Repo moved 2026-12-03: xmayeur/mcp-archimate transferred to pyArchimate/mcp-arch
 
 AC #3 verified: CI green on pyArchimate/mcp-archimate#1 for 9284c98 and HEAD 4ba53d2: Tests on Python 3.11, 3.12 and 3.13, Lint and format, Build and sdist hygiene all success.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Upgraded pyArchimate from ~=1.12.0 to ~=2.3.0 and switched connection routing to pyArchimate's own auto_route.
+
+- Pin and floor: pyArchimate~=2.3.0, Python 3.11+ (StrEnum); requires-python, ruff target and the CI matrix follow (ARC-065.01).
+- pyarchimate layout engine: grid owned by the server at 160px (upstream default moved 240 -> 80); wide nodes and Groupings accepted; refusal details key renamed oversized_nodes -> protruding_nodes with remedy "internal" (ARC-065.02). Breaking.
+- Exchange exports keep view properties, so the coverage-view marker survives an exchange round trip (ARC-065.04).
+- New tool auto_route_view, 46 tools (ARC-065.06). auto_layout_view routes through the same wrapper; the MCP router is removed and a routing failure is reported as routing.error, not raised (ARC-065.05/.07, decision-011). ARC-065.03 work was superseded by .07.
+- CHANGELOG [Unreleased] records all user-visible changes; no version bump.
+
+Verification: ruff check/format, pytest on 3.11/3.12/3.13 (236 each), uv build, sdist hygiene, wheel install, stdio smoke test (46 tools), all locally; CI green on 3.11-3.13 on pyArchimate/mcp-archimate#1 (against dev).
+
+Risks and follow-ups: routing time grows superlinearly (~10 s at 200 nodes); ARC-065.08 stays open for it. Routes assume Archi's orthogonal anchor. Test suite runtime ~2.4 s -> ~10 s. PR #1 still awaits review and merge.
+<!-- SECTION:FINAL_SUMMARY:END -->
