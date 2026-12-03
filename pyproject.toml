@@ -51,10 +51,10 @@ classifiers = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/byrondelgado/mcp-archimate"
-Repository = "https://github.com/byrondelgado/mcp-archimate"
-Issues = "https://github.com/byrondelgado/mcp-archimate/issues"
-Changelog = "https://github.com/byrondelgado/mcp-archimate/blob/main/CHANGELOG.md"
+Homepage = "https://github.com/pyArchimate/mcp-archimate"
+Repository = "https://github.com/pyArchimate/mcp-archimate"
+Issues = "https://github.com/pyArchimate/mcp-archimate/issues"
+Changelog = "https://github.com/pyArchimate/mcp-archimate/blob/main/CHANGELOG.md"
 
 [project.scripts]
 mcp-archimate = "pyarchimate_mcp_server.server:main"

@@ -83,7 +83,7 @@ Only needed if you are changing the server itself. See
 [CONTRIBUTING.md](../CONTRIBUTING.md) for the full workflow.
 
 ```bash
-git clone https://github.com/byrondelgado/mcp-archimate.git
+git clone https://github.com/pyArchimate/mcp-archimate.git
 cd mcp-archimate
 uv sync --all-groups
 ```
