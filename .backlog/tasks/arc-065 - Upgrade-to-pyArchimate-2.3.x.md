@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-12-02T13:57:56Z'
-updated_date: '2026-12-03T15:45:50Z'
+updated_date: '2026-12-03T16:48:12Z'
 labels: []
 dependencies: []
 priority: high
@@ -32,7 +32,7 @@ The subtasks below split the work; this parent is done when the branch passes th
 <!-- AC:BEGIN -->
 - [x] #1 pyproject.toml pins pyArchimate to the 2.3.x series and uv.lock resolves 2.3.x
 - [x] #2 uv run pytest and uv run ruff check pass on the branch against pyArchimate 2.3.x
-- [ ] #3 CI is green on every Python version the project declares
+- [x] #3 CI is green on every Python version the project declares
 - [x] #4 CHANGELOG.md records the upgrade, the new Python floor, and any user-visible layout or export change
 <!-- AC:END -->
 
@@ -47,4 +47,6 @@ AC #3 blocked on access: origin is byrondelgado/mcp-archimate, where the xmayeur
 Forked to xmayeur/mcp-archimate, pushed pyArchimate2.3.x, opened PR byrondelgado/mcp-archimate#8 against dev (CONTRIBUTING branch model). CI run 46915726296 is "action_required": GitHub holds workflows from a first-time fork contributor until a maintainer approves them. AC #3 waits on that approval.
 
 Repo moved 2026-12-03: xmayeur/mcp-archimate transferred to pyArchimate/mcp-archimate (origin; byrondelgado now `upstream`). PR byrondelgado/mcp-archimate#8 closed as superseded by pyArchimate/mcp-archimate#1 against dev; CI runs there without approval, so AC #3 now waits on that run.
+
+AC #3 verified: CI green on pyArchimate/mcp-archimate#1 for 9284c98 and HEAD 4ba53d2: Tests on Python 3.11, 3.12 and 3.13, Lint and format, Build and sdist hygiene all success.
 <!-- SECTION:NOTES:END -->
