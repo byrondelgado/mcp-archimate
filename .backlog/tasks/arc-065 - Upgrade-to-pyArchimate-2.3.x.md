@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-12-02T13:57:56Z'
-updated_date: '2026-12-02T15:32:19Z'
+updated_date: '2026-12-03T15:45:50Z'
 labels: []
 dependencies: []
 priority: high
@@ -45,4 +45,6 @@ CI replicated locally before push: ruff check/format, pytest on 3.11/3.12/3.13 (
 AC #3 blocked on access: origin is byrondelgado/mcp-archimate, where the xmayeur account has READ permission only, no fork exists, and ci.yml runs only on pull_request or pushes to dev/main. Branch pyArchimate2.3.x is committed locally (HEAD 316be17), not pushed.
 
 Forked to xmayeur/mcp-archimate, pushed pyArchimate2.3.x, opened PR byrondelgado/mcp-archimate#8 against dev (CONTRIBUTING branch model). CI run 46915726296 is "action_required": GitHub holds workflows from a first-time fork contributor until a maintainer approves them. AC #3 waits on that approval.
+
+Repo moved 2026-12-03: xmayeur/mcp-archimate transferred to pyArchimate/mcp-archimate (origin; byrondelgado now `upstream`). PR byrondelgado/mcp-archimate#8 closed as superseded by pyArchimate/mcp-archimate#1 against dev; CI runs there without approval, so AC #3 now waits on that run.
 <!-- SECTION:NOTES:END -->
