@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-04T16:54:18Z'
-updated_date: '2026-12-04T16:59:11Z'
+updated_date: '2026-12-04T17:00:45Z'
 labels: []
 dependencies: []
 priority: high
@@ -47,6 +47,8 @@ Routing wrapper: upstream _reduce_crossings runs on the same conn_refs list afte
 Kept reduce_crossings=True (upstream default): fewer excess crossings on every fixture, ~1-2% slower on large views, up to ~20% on small. Measurements in docs/LAYOUT_IMPROVEMENT_PLAN.md; does not help ARC-065.08.
 README names no pyArchimate version, so nothing to change there.
 Possible follow-up (not done, needs approval): surface upstream RoutingReport.crossings in ViewDetail.routing.
+
+Committed 8c65cb2 on branch pyArchimate2.4.x; PR #2 stacked on PR #1 (base pyArchimate2.3.x), to be retargeted to main after #1 merges.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
