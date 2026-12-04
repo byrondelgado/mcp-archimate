@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-04T16:54:18Z'
-updated_date: '2026-12-04T17:00:45Z'
+updated_date: '2026-12-04T17:02:57Z'
 labels: []
 dependencies: []
 priority: high
@@ -49,6 +49,8 @@ README names no pyArchimate version, so nothing to change there.
 Possible follow-up (not done, needs approval): surface upstream RoutingReport.crossings in ViewDetail.routing.
 
 Committed 8c65cb2 on branch pyArchimate2.4.x; PR #2 stacked on PR #1 (base pyArchimate2.3.x), to be retargeted to main after #1 merges.
+
+Upstream: reopened byrondelgado/mcp-archimate#8 (2.3.x, base dev) and opened byrondelgado/mcp-archimate#9 (2.4.x, base dev, contains #8's commits; merge #8 first). PR #2 on origin corrected to say retarget to dev (PR #1's base), not main.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
