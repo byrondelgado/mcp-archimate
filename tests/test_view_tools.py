@@ -1,4 +1,5 @@
 import asyncio
+from itertools import pairwise
 
 from lxml import etree
 
@@ -9,7 +10,12 @@ from pyarchimate_mcp_server.model_manager import (
     ArchimateModelManager,
 )
 from pyarchimate_mcp_server.tools import model_tools, view_tools
-from tests.test_model_manager import _build_rich_fixture_model
+from tests.test_model_manager import (
+    _assert_placed_on_upstream_grid,
+    _build_protruding_child_view,
+    _build_rich_fixture_model,
+    _build_shared_corridor_model,
+)
 
 SVG_NS = "{http://www.w3.org/2000/svg}"
 
@@ -214,12 +220,20 @@ def test_rendered_svg_carries_layout_engine_bendpoints(tmp_path, monkeypatch):
 
     asyncio.run(view_tools.render_view_to_svg_file(view.uuid, str(target)))
 
+    def nested(connection):
+        # The renderer hides a connection from a node to its own nested
+        # child (Grouping containment), so its bendpoints are never drawn.
+        return connection.target.parent is connection.source or (
+            connection.source.parent is connection.target
+        )
+
     bendpoints = {
         (float(point.x), float(point.y))
         for connection in view.conns
+        if not nested(connection)
         for point in connection.bendpoints
     }
-    assert bendpoints, "obstacle-map routing should bend some connections"
+    assert bendpoints, "routing should bend some connections"
 
     intermediate_vertices = set()
     for polyline in _svg_root(target).iter(f"{SVG_NS}polyline"):
@@ -392,11 +406,7 @@ def test_auto_layout_view_tool_accepts_the_pyarchimate_engine(monkeypatch):
 
     assert response["status"] == "success"
     nodes = response["data"]["nodes"]
-    assert sorted((node["x"], node["y"]) for node in nodes) == [
-        (20, 20),
-        (20, 500),
-        (260, 20),
-    ]
+    _assert_placed_on_upstream_grid(view.nodes, expected_count=len(nodes))
     # No layer bands: every node still maps to a real element.
     assert all(node["element_id"] for node in nodes)
 
@@ -416,9 +426,7 @@ def test_auto_layout_view_tool_reports_engine_suggestions(monkeypatch):
 
 def test_auto_layout_view_tool_surfaces_the_suitability_guard(monkeypatch):
     manager, _ = _flat_engine_fixture(monkeypatch)
-    wide = manager.add_archimate_element("Wide Platform", "Node")
-    view = manager.create_view("Wide View")
-    manager.add_node_to_view(view.uuid, wide.uuid, width=400, height=90)
+    view = _build_protruding_child_view(manager, parent_type="Node")
 
     response = asyncio.run(
         view_tools.auto_layout_view(view.uuid, layout_engine="pyarchimate"),
@@ -427,10 +435,9 @@ def test_auto_layout_view_tool_surfaces_the_suitability_guard(monkeypatch):
     assert response["status"] == "error"
     assert response["error"]["code"] == "ModelOperationError"
     details = response["error"]["details"]
-    assert details["grid_size"] > 0
     assert details["remedy"] == "internal"
-    assert [node["element_name"] for node in details["oversized_nodes"]] == [
-        "Wide Platform",
+    assert [node["element_name"] for node in details["protruding_nodes"]] == [
+        "Platform",
     ]
 
 
@@ -460,11 +467,7 @@ def test_export_tools_apply_the_pyarchimate_engine_to_every_view(monkeypatch):
 
     assert response["status"] == "success"
     assert response["data"]["layout_engine"] == "pyarchimate"
-    assert sorted((node.x, node.y) for node in view.nodes) == [
-        (20, 20),
-        (20, 500),
-        (260, 20),
-    ]
+    _assert_placed_on_upstream_grid(view.nodes, expected_count=3)
 
 
 def test_export_model_to_file_applies_the_pyarchimate_engine(tmp_path, monkeypatch):
@@ -483,11 +486,7 @@ def test_export_model_to_file_applies_the_pyarchimate_engine(tmp_path, monkeypat
     assert response["status"] == "success"
     assert response["data"]["layout_engine"] == "pyarchimate"
     assert target.exists()
-    assert sorted((node.x, node.y) for node in view.nodes) == [
-        (20, 20),
-        (20, 500),
-        (260, 20),
-    ]
+    _assert_placed_on_upstream_grid(view.nodes, expected_count=3)
     # The engine is a per-call choice: it must not reach the written file.
     assert "pyarchimate" not in target.read_text(encoding="utf-8").lower()
 
@@ -626,3 +625,138 @@ def test_auto_layout_view_reports_bands_declined_by_request_and_engine(monkeypat
     assert opted_out["layer_bands_reason"] == "not_requested"
     assert upstream["layer_bands_created"] == 0
     assert upstream["layer_bands_reason"] == "engine_does_not_support_bands"
+
+
+def test_auto_route_view_tool_summary_and_full_shapes(monkeypatch):
+    manager, view = _build_shared_corridor_model(stacks=2)
+    manager.auto_layout_view(view.uuid)
+    monkeypatch.setattr(view_tools, "_model_manager", lambda: manager)
+
+    summary = asyncio.run(view_tools.auto_route_view(view.uuid))
+    full = asyncio.run(view_tools.auto_route_view(view.uuid, detail="full"))
+
+    assert summary["status"] == "success"
+    data = summary["data"]
+    assert data["view_id"] == view.uuid
+    assert data["connection_count"] == len(view.conns)
+    assert data["routed_count"] + data["skipped_count"] == len(view.conns)
+    assert data["skipped_count"] == len(data["skipped_connection_ids"])
+    assert isinstance(data["warnings"], list)
+    assert "routed_connection_ids" not in data
+    assert sorted(full["data"]["routed_connection_ids"]) == sorted(
+        connection.uuid
+        for connection in view.conns
+        if connection.uuid not in data["skipped_connection_ids"]
+    )
+
+
+def test_auto_route_view_tool_rejects_an_unknown_view_and_changes_nothing(
+    monkeypatch,
+):
+    manager, view = _build_shared_corridor_model(stacks=2)
+    manager.auto_layout_view(view.uuid)
+    monkeypatch.setattr(view_tools, "_model_manager", lambda: manager)
+    before = manager.get_model_content_as_string(output_format="archi")
+
+    response = asyncio.run(view_tools.auto_route_view("id-no-such-view"))
+
+    assert response["status"] == "error"
+    assert response["error"]["code"] == "ViewNotFoundError"
+    assert manager.get_model_content_as_string(output_format="archi") == before
+
+
+def test_auto_route_view_tool_rejects_a_bad_detail_before_routing(monkeypatch):
+    manager, view = _build_shared_corridor_model(stacks=2)
+    manager.auto_layout_view(view.uuid)
+    monkeypatch.setattr(view_tools, "_model_manager", lambda: manager)
+    before = {
+        connection.uuid: [(p.x, p.y) for p in connection.bendpoints]
+        for connection in view.conns
+    }
+
+    response = asyncio.run(view_tools.auto_route_view(view.uuid, detail="verbose"))
+
+    assert response["status"] == "error"
+    assert response["error"]["code"] == "ModelOperationError"
+    assert {
+        connection.uuid: [(p.x, p.y) for p in connection.bendpoints]
+        for connection in view.conns
+    } == before
+
+
+def test_auto_layout_view_summary_reports_the_routing_outcome(monkeypatch):
+    manager, view = _build_shared_corridor_model(stacks=2)
+    monkeypatch.setattr(view_tools, "_model_manager", lambda: manager)
+
+    summary = asyncio.run(view_tools.auto_layout_view(view.uuid))
+    full = asyncio.run(view_tools.auto_layout_view(view.uuid, detail="full"))
+
+    routing = summary["data"]["routing"]
+    assert routing["router"] == "pyarchimate"
+    assert routing["error"] is None
+    assert routing["connection_count"] == len(view.conns)
+    assert routing["routed_count"] == len(view.conns)
+    assert routing["skipped_connection_ids"] == []
+    assert isinstance(routing["warning_count"], int)
+    assert "warnings" not in routing
+    assert len(full["data"]["routing"]["routed_connection_ids"]) == len(view.conns)
+    assert isinstance(full["data"]["routing"]["warnings"], list)
+
+
+def test_auto_layout_view_keeps_the_placement_when_routing_fails(monkeypatch):
+    """A router failure is reported, not raised: placement is worth keeping."""
+    from pyArchimate.view.layout import LayoutResult
+
+    from pyarchimate_mcp_server import layout as layout_module
+
+    manager, view = _build_shared_corridor_model(stacks=2)
+    monkeypatch.setattr(view_tools, "_model_manager", lambda: manager)
+
+    def fail(route_view, _config):
+        route_view.conns[0].add_bendpoint(layout_module.Point(5.0, 5.0))
+        return LayoutResult(
+            success=False,
+            view_id=route_view.uuid,
+            algorithm_used="auto_route",
+            elements_processed=0,
+            connections_processed=0,
+            layout_time_ms=0.0,
+            error_message="boom",
+        )
+
+    monkeypatch.setattr(layout_module, "auto_route", fail)
+
+    response = asyncio.run(view_tools.auto_layout_view(view.uuid))
+
+    assert response["status"] == "success"
+    assert "routing failed" in response["message"]
+    routing = response["data"]["routing"]
+    assert "boom" in routing["error"]
+    assert routing["routed_count"] == 0
+    assert sorted(routing["skipped_connection_ids"]) == sorted(
+        connection.uuid for connection in view.conns
+    )
+    # Straight lines, not a half-written route.
+    assert all(not connection.bendpoints for connection in view.conns)
+
+
+def test_coverage_view_keeps_straight_lines():
+    """The coverage view is validator scaffolding, not a diagram to read."""
+    from pyarchimate_mcp_server import layout as layout_module
+
+    manager = ArchimateModelManager()
+    manager.create_new_model("Coverage Routing Test")
+    elements = [
+        manager.add_archimate_element(f"Component {index}", "ApplicationComponent")
+        for index in range(4)
+    ]
+    for source, target in pairwise(elements):
+        manager.add_archimate_relationship(source.uuid, target.uuid, "Flow")
+
+    manager.ensure_all_relationships_in_views()
+
+    coverage = next(
+        view for view in manager.list_views() if layout_module.is_coverage_view(view)
+    )
+    assert coverage.conns
+    assert all(not connection.bendpoints for connection in coverage.conns)

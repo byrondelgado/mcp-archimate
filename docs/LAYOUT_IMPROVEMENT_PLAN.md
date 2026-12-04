@@ -33,16 +33,16 @@
 >   (`Container`) are still excluded: a band is decoration that must not
 >   deflect a route, whereas a note is ink on the diagram, and a line drawn
 >   through one is as unreadable as a line drawn through an element.
-> - **The upstream suitability guard ignores them.**
->   `oversized_nodes_for_pyarchimate` skips notes — but **not** because
+> - **The upstream suitability guard ignores top-level notes.**
+>   `protruding_nodes_for_pyarchimate` (formerly
+>   `oversized_nodes_for_pyarchimate`) skips them — but **not** because
 >   upstream leaves them alone. Upstream *does* place notes: run
 >   `layout.layout_nodes_pyarchimate` alone on a note pinned at (777, 333) and
->   it comes back at (20, 500). The skip is sound because
+>   it comes back on the grid. The skip is sound because
 >   `restore_note_positions` then throws that placement away, so a note never
->   occupies the cell upstream chose, and because `assign_grid_cells` never
->   reads `w`/`h`, so an oversized note cannot displace anything else either.
->   Refusing a whole layout over a wide note would be a false refusal naming
->   the one node whose upstream placement is guaranteed to be discarded.
+>   occupies the cell upstream chose. A *nested* note still counts toward its
+>   parent's subtree, because it is restored as an offset from the parent and
+>   so travels with it.
 >
 > Layer bands are unaffected in either direction: `add_layer_bands` only ever
 > collected `cat == "Element"` nodes, so a note is never a band member.
@@ -110,6 +110,34 @@
 > sweep of 8/10/12/15/20: a wider push is likelier to land on a node and be
 > reverted, so upstream's own `RoutingConfig.min_segment_gap` default of 20
 > leaves roughly twice the overlap (26 -> 14 pairs).
+>
+> **Status update (2026-12-02, pyArchimate 2.3.0, ARC-065.03): upstream grew
+> both hooks, and the MCP now feeds them.** `displace_collinear_segments`
+> gained `obstacles` and `can_move_endpoint`. Its new default freezes every
+> terminal segment — the blanket endpoint pinning rejected above — and the
+> numbers duly collapsed. On the corridor fixture (`_build_shared_corridor_model`,
+> 10 runs each; the route order depends on random uuids, so medians are given,
+> min–max in brackets):
+>
+> | Setup | Overlapping pairs | Overlap span (px) | Interior crossings | Non-orthogonal |
+> | --- | --- | --- | --- | --- |
+> | No separation (baseline) | 23 (20–27) | — | 7 | 2 |
+> | 1.12.4, MCP guards | 7 (3–9) | 4,508 (1,515–5,505) | 7 | 2 |
+> | 2.3.0, no hooks passed | 17.5 (15–20) | 10,998 (10,400–12,625) | 7 | 2 |
+> | **2.3.0, hooks fed by the MCP** | **6 (5–7)** | **2,990 (2,585–3,810)** | 7 | 2 |
+>
+> `endpoint_move_guard` builds `can_move_endpoint` from Guard A's own rule
+> (`anchor_displacement_allowed`), so upstream asks before moving an anchor and
+> gets this repo's answer. `obstacles` receives the routing obstacle
+> rectangles, so upstream flips the sign of a displacement that would enter a
+> node instead of the MCP reverting it — the segment still separates. Both
+> MCP guards stay and remain mutation-tested: upstream knows only node
+> *interiors*, so Guard B is still the only check against the `ObstacleMap`
+> clearance zones (`test_collinear_separation_reverts_a_displacement_into_a_clearance_zone`),
+> and Guard A re-checks every anchor offset whatever upstream does
+> (`test_anchor_filter_drops_an_offset_that_breaks_a_centerline`). Mutations
+> verified on 2.3: dropping the hook, the obstacles, the revert loop or the
+> anchor filter each fail at least one test.
 >
 > **Rejected — `remove_uturn_waypoints`.** Not "no benefit measured" but
 > *benefit impossible*. It removed 0 waypoints and changed 0 polylines in
@@ -241,9 +269,47 @@
 >    worst 1,410,688 px², the first band swallowing the whole diagram — plus
 >    wrong containment, because `add_layer_bands` reparents via `node.move`.
 >
-> Every pyArchimate 1.x minor bump must re-run the overlap proof, not just
+> Every pyArchimate minor bump must re-run the overlap proof, not just
 > the test suite: `assign_grid_cells` could gain or lose collision handling
 > with no API change at all.
+
+> **Status update (2026-12-02, pyArchimate 2.3.0, ARC-065.02): upstream now
+> has collision handling, and the guard was narrowed to match.** The warning
+> above came true in the safe direction. 2.x changed two things with no API
+> change: `LayoutConfig.grid_size` dropped from 240 to 80, and
+> `apply_node_positions` now widens a column or row for any node larger than
+> one cell, to whole cells plus a 40 px gap. Reading the default at call time,
+> as the old guard did, made it refuse every default 160x80 node.
+>
+> Overlapping top-level node pairs, guard bypassed, measured on 2026-12-02:
+>
+> | Case | 1.12.4 @240 | 2.3.0 @80 | 2.3.0 @160 | 2.3.0 @200 | 2.3.0 @240 |
+> | --- | --- | --- | --- | --- | --- |
+> | 12 default nodes | 0 | 0 | 0 | 0 | 0 |
+> | 20 nodes, width up to 300 | 1 | 0 | 0 | 0 | 0 |
+> | 40 nodes, width up to 420 | 13 | 0 | 0 | 0 | 0 |
+> | 30 nodes + 3 groups | 2 | 0 | 0 | 0 | 0 |
+>
+> Canvas for the 12 default nodes: 1440x720 at 160, 960x880 at 200,
+> 1120x1040 at 240. The engine now sets `grid_size` itself
+> (`layout.PYARCHIMATE_GRID_SIZE = 160`) instead of inheriting it. 200 is the
+> most compact but leaves 40 px between default 160 px nodes, less than two
+> 25 px routing clearances, so no route could pass between neighbours. 240
+> gives the tallest canvas. At 160 a default node takes two columns and one
+> row; on 1.12 that value would overlap (31 pairs in the 40-node case), so it
+> only holds with the 2.3 pin.
+>
+> What upstream still cannot see is a descendant sticking out of its parent:
+> it places only top-level nodes and sizes tracks from the node's own box.
+> Placement is a pure translation (children move with their parent, Grouping
+> children are re-laid by the same deterministic pass, nested notes are
+> restored as offsets), so the protrusion measured before placement is the
+> protrusion after it, and the check stays exact and pre-flight. The prologue
+> grows every Grouping around its members first, so only imported content
+> trips it: children of non-Grouping parents and nested notes. A control test
+> (`test_pyarchimate_guard_is_load_bearing_for_a_protruding_child`) proves that
+> upstream really overlaps such a view when the guard is bypassed. **Do not
+> weaken the guard to a warning** still applies.
 >
 > **Correction (2026-07-26): the "~200x faster" figure was wrong, and the
 > direction can reverse.** It compared upstream `auto_layout` *in isolation*
@@ -276,6 +342,76 @@
 
 
 This document captures the layout direction for the MCP ArchiMate server. It is intentionally detailed so future Codex sessions can resume the work after context compaction without rediscovering the same facts.
+
+> **Router comparison (2026-12-02, pyArchimate 2.3.0, ARC-065.05).** The MCP
+> router (`route_or_simplify_connections`, the `auto_layout_view` epilogue)
+> against upstream `auto_route` (`auto_route_view`), each run on the **same**
+> placement: `auto_layout_view` lays the view out, all bendpoints are cleared,
+> then each router routes it. Median of 5 runs. Drawn polylines include the end
+> stubs; "centre" draws a stub from the node centre to the first bendpoint (a
+> chopbox anchor, and how Archi draws a connection with no bendpoints), "proj"
+> projects it perpendicularly onto the node edge (pyArchimate's SVG renderer, and
+> Archi's orthogonal anchor). Interior = drawn segments entering a leaf node
+> that is not the connection's own endpoint or an ancestor of one.
+>
+> | View | Router | Interior | Crossings | Collinear overlaps | Non-orth (centre / proj) | Bendpoints | Routing time |
+> | --- | --- | --- | --- | --- | --- | --- | --- |
+> | rich fixture, 15 nodes / 11 conns | MCP | 10 | 0 | 23 | 0 / 0 | 9 | 0.6 ms |
+> | | upstream | **0** | 5 | 6 | 10 / 0 | 39 | 13.9 ms |
+> | corridor, 27 / 28 | MCP | 12 | 43 | 54 | 2 / 0 | 70 | 74 ms |
+> | | upstream | **0** | 46 | **1** | 26 / 0 | 115 | 105 ms |
+> | chain 43 / 42 | MCP | 72 | 29 | 108 | 2 / 0 | 70 | 16 ms |
+> | | upstream | **0** | 61 | 21 | 8 / 0 | 187 | 76 ms |
+> | chain 120 / 119 (past dense gate) | MCP | 747 | 273 | 516 | 52 / 52 | 0 | 0.0 ms |
+> | | upstream | **0** | 681 | 103 | 66 / 0 | 655 | 2,261 ms |
+> | two-layer banded, 4 / 1 | both | 0 | 0 | 0 | 0 / 0 | 0 vs 2 | <1 ms |
+>
+> Upstream skipped no connection on any fixture. Its warnings were all "node
+> clearance relaxed to 0" or "orthogonal fallback applied", none "still crosses
+> a node".
+>
+> Reading it:
+>
+> - **Through-node lines are the MCP router's biggest weakness.** Its interior
+>   hits come almost entirely from connections it leaves *without* bendpoints:
+>   22 of 42 in chain 43, all 119 past the dense gate (by design: the gate strips
+>   bendpoints). Archi draws such a connection straight from centre to centre,
+>   through whatever lies between. pyArchimate's SVG renderer orthogonalizes a
+>   bendpoint-less connection instead, so **the SVG hides this defect**; only
+>   Archi shows it. Upstream routes every connection and never crossed a node
+>   interior on any fixture.
+> - **Upstream separates corridors far better**: 1 vs 54 collinear overlaps on
+>   the corridor fixture, 21 vs 108 on chain 43.
+> - **Upstream draws more connection-to-connection crossings** (61 vs 29 on chain
+>   43) and uses 2–4x the bendpoints, i.e. longer, busier routes.
+> - **Diagonal stubs depend on Archi's anchor.** Upstream deliberately ends a
+>   route off the node centre, inside the node's span, and relies on an
+>   orthogonal anchor to project it. Under that model it has zero diagonal
+>   segments; with a chopbox anchor (centre) it has 8–26 per view.
+> - **Upstream is slower, badly so past the dense gate**: 5x on chain 43 and
+>   2.3 s against effectively 0 at 120 nodes, where the MCP router deliberately
+>   gives up on routing.
+>
+> **Verdict (2026-12-02, human review in Archi with orthogonal anchors):
+> switch.** `auto_layout_view` now routes with upstream `auto_route`, through the
+> same wrapper as `auto_route_view`, and the MCP router was removed (decision-011,
+> ARC-065.07). Every section of this document describing clearance-aware anchors,
+> collinear separation guards, the dogleg fallback or the dense-view gate is
+> history from here on.
+>
+> Cost accepted with it — upstream routing time on the chain and random-dense
+> fixtures after an `internal` layout:
+>
+> | View | Routing time | Interior hits |
+> | --- | --- | --- |
+> | 60 nodes / 90 connections | 0.9 s | 0 |
+> | 100 / 200 | 5.2 s | 22 |
+> | chain 200 / 199 | 9.9 s | 11 |
+> | chain 300 / 299 | 26.1 s | 24 |
+>
+> End to end, `auto_layout_view` on the chain fixtures: 43 nodes 77 ms
+> (`internal`) vs 115 ms (`pyarchimate`); 200 nodes 9.9 s vs 3.1 s. Large-view
+> routing time is the open follow-up (ARC-065.08).
 
 ## Current Problem Statement
 
