@@ -1,7 +1,7 @@
 ---
-updated_date: '2026-12-02T14:04:19Z'
+updated_date: '2026-12-04T16:58:19Z'
+title: Pin pyArchimate to one minor series (2.4.x) but give the MCP SDK a range
 date: '2026-07-27T21:38:00Z'
-title: Pin pyArchimate to one minor series (2.3.x) but give the MCP SDK a range
 id: decision-006
 status: accepted
 ---
@@ -28,6 +28,14 @@ symbol was removed, yet two silent behaviour changes broke 16 tests:
 stopped moving a connection's first and last segment by default. A loose pin would
 have shipped both to users without a single import error. 2.x also requires
 Python 3.11 (`enum.StrEnum`).
+
+The 2.3 → 2.4 evaluation (ARC-066, 2026-12-04) was the quiet case: no imported
+symbol moved and no test changed. 2.4 adds post-routing crossing reduction to
+`auto_route`, on by default (`RoutingConfig(reduce_crossings=True)`), and
+deprecates `LayoutConfig.algorithm` / `routing_style`, which the MCP never sets.
+Routes still differ from 2.3, which is exactly what the evaluation exists to look
+at; the default was kept on measured evidence (fewer crossings at near-equal
+routing time).
 <!-- SECTION:CONTEXT:END -->
 ## Decision
 <!-- SECTION:DECISION:BEGIN -->
@@ -37,9 +45,9 @@ Python 3.11 (`enum.StrEnum`).
   ceiling follows upstream's own v1/v2 branch split at 1.25.0: v2 renames
   `FastMCP` to `MCPServer` and moves low-level `Server` handlers to constructor
   parameters. Do not reintroduce the three-part shape.
-- **`pyArchimate~=2.3.0`** — three-part, 2.3.x only. Every minor bump earns an
-  evaluation task (as 1.11.2 did in ARC-012, 1.12.0 in ARC-028 and 2.3.0 in
-  ARC-065) rather than arriving silently.
+- **`pyArchimate~=2.4.0`** — three-part, 2.4.x only. Every minor bump earns an
+  evaluation task (as 1.11.2 did in ARC-012, 1.12.0 in ARC-028, 2.3.0 in
+  ARC-065 and 2.4.0 in ARC-066) rather than arriving silently.
 - **`pydantic>=2.11.0,<3.0.0`** and **`lxml>=6.1.0,<7.0.0`** — ranges to the next
   major, the ordinary case.
 - **`requires-python` follows pyArchimate's floor** (`>=3.11` since 2.x), together

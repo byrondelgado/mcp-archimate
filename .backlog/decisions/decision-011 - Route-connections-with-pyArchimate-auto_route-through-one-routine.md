@@ -83,7 +83,7 @@ would be worse than straight lines.
 - `layout.py` imports pyArchimate's **internal** layout surface (`LayoutConfig`,
   `RoutingConfig`, `auto_layout`, `auto_route` from `pyArchimate.view.layout`),
   which carries no stability guarantee. This is the direct cause of the tight
-  `~=2.3.0` pin; see decision-006.
+  `~=2.4.0` pin; see decision-006.
 - Never run upstream `auto_layout` **after** routing: it preserves waypoints
   byte-for-byte, so moving nodes underneath them strands every bendpoint in empty
   canvas.

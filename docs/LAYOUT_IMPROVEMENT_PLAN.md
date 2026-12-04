@@ -412,6 +412,24 @@ This document captures the layout direction for the MCP ArchiMate server. It is 
 > End to end, `auto_layout_view` on the chain fixtures: 43 nodes 77 ms
 > (`internal`) vs 115 ms (`pyarchimate`); 200 nodes 9.9 s vs 3.1 s. Large-view
 > routing time is the open follow-up (ARC-065.08).
+>
+> **Status update (2026-12-04, pyArchimate 2.4.0, ARC-066).** 2.4 adds a
+> post-routing crossing-reduction pass to `auto_route`, on by default
+> (`RoutingConfig(reduce_crossings=True)`; `False` reproduces the 2.3 routes).
+> The MCP keeps the upstream default. Measured on 2.4.0 after an `internal`
+> layout, upstream routing only, `crossing_summary` metrics:
+>
+> | View | Time off → on | Excess crossings off → on | Double pairs off → on |
+> | --- | --- | --- | --- |
+> | random 60 / 90 | 0.53 → 0.69 s | 40 → 14 | 29 → 31 |
+> | random 100 / 200 | 3.50 → 4.19 s | 704 → 601 | 346 → 329 |
+> | chain 43 / 42 | 0.15 → 0.13 s | 27 → 20 | 4 → 0 |
+> | chain 200 / 199 | 10.65 → 10.81 s | 1,645 → 1,094 | 410 → 234 |
+> | chain 300 / 299 | 26.01 → 26.39 s | 5,279 → 4,335 | 1,404 → 1,037 |
+>
+> Fewer excess crossings on every fixture, for at most ~20% more time on small
+> views and ~1–2% on the large ones. It does not move the large-view numbers
+> ARC-065.08 is about.
 
 ## Current Problem Statement
 
