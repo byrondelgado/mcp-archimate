@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-Upgrade to pyArchimate 2.3.
+Upgrade to pyArchimate 2.4.
 
 **Breaking, twice:** Python 3.11 is now the minimum; and a refused
 `layout_engine="pyarchimate"` layout reports `error.details.protruding_nodes`
@@ -31,11 +31,18 @@ instead of `error.details.oversized_nodes`. See Changed.
 
 ### Changed
 
-- **pyArchimate 2.3.x, and Python 3.11 or later.** The pin moves from
-  `pyArchimate~=1.12.0` to `pyArchimate~=2.3.0`, still deliberately limited to
+- **pyArchimate 2.4.x, and Python 3.11 or later.** The pin moves from
+  `pyArchimate~=1.12.0` to `pyArchimate~=2.4.0`, still deliberately limited to
   one minor series because the server uses pyArchimate's internal layout
   module. pyArchimate 2.x requires Python 3.11, so Python 3.10 is no longer
   supported; CI covers 3.11 to 3.13.
+- **Fewer connection crossings.** pyArchimate 2.4's router untangles edge
+  fans, removes avoidable double crossings and spreads close parallel
+  segments after routing, so routes from `auto_layout_view` and
+  `auto_route_view` differ from 2.3 wherever a crossing could be avoided. On
+  the 200-node chain fixture excess crossings drop from 1,645 to 1,094 and
+  double crossings from 410 to 234; routing time is unchanged on large views
+  and up to ~20% slower on small ones.
 - **The `pyarchimate` layout engine accepts wide nodes and Groupings.**
   pyArchimate 2.3 widens a grid column or row for a node larger than one cell,
   so such views no longer overlap and are no longer refused. The grid is now
