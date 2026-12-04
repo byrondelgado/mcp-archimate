@@ -496,6 +496,34 @@ class ArchimateModelManager:
             result["quality_report"] = gate_report or self.build_quality_report()
         return result
 
+    def auto_route_view(self, view_id: str) -> dict[str, Any]:
+        """Re-route every connection of a view with pyArchimate's `auto_route`.
+
+        The explicit alternative to the MCP's own router, which runs as
+        the epilogue of `auto_layout_view`. Routing only: node positions
+        and sizes are never changed, so a hand-tuned or imported layout
+        keeps its placement and only its connection paths are recomputed.
+        Every existing bendpoint of a routed connection is replaced; a
+        connection upstream skips keeps the bendpoints it had.
+
+        On an upstream failure the view is restored exactly and
+        `ModelOperationError` is raised, so it is never left half
+        re-routed.
+        """
+        self._require_model()
+        if not isinstance(view_id, str) or not view_id.strip():
+            msg = "View ID must be a non-empty string."
+            raise ViewNotFoundError(msg)
+        view = self.get_view_by_id(view_id.strip())
+        if view is None:
+            msg = f"View with ID '{view_id}' not found."
+            raise ViewNotFoundError(msg)
+        try:
+            outcome = layout.route_connections_with_pyarchimate(view)
+        except RuntimeError as exc:
+            raise ModelOperationError(str(exc)) from exc
+        return {"view_id": view.uuid, "view_name": view.name, **outcome}
+
     def render_view_to_svg_file(self, view_id: str, path: str) -> dict[str, Any]:
         """Render one view to a standalone SVG file and return its metadata.
 
@@ -1708,7 +1736,7 @@ class ArchimateModelManager:
 
             if auto_layout and coverage_view is not None:
                 self._layout_coverage_view_pairs(coverage_view)
-                self._route_or_simplify_connections(coverage_view)
+                self._route_view_connections(coverage_view)
 
             final_used_relationship_ids = self._relationship_ids_used_in_views()
             remaining_unused_relationship_ids = [
@@ -2036,13 +2064,15 @@ class ArchimateModelManager:
         # briefly moved them.
         layout.restore_note_positions(view, pinned_notes)
 
-        # Shared epilogue — MCP routing runs under both engines. It
-        # consumes only final node geometry, and it clears bendpoints
-        # before re-routing, so placement can never strand a waypoint.
-        self._route_or_simplify_connections(view)
+        # Shared epilogue — routing runs under both engines, with the same
+        # upstream router `auto_route_view` uses (decision-011). It consumes
+        # only final node geometry, and it clears bendpoints before
+        # re-routing, so placement can never strand a waypoint.
+        routing_outcome = self._route_view_connections(view)
         detail = self.map_view_to_detail(view)
         detail.layer_bands_created = band_outcome["created"]
         detail.layer_bands_reason = band_outcome["reason"]
+        detail.routing = routing_outcome
         return detail
 
     def auto_layout_all_views(
@@ -2576,7 +2606,7 @@ class ArchimateModelManager:
                         try:
                             self.add_connection_to_view(view_id, new_relationship.uuid)
                             reconnected_view_ids.append(view_id)
-                        except ModelOperationError:  # noqa: PERF203
+                        except ModelOperationError:
                             continue
                 applied.append(
                     {
@@ -2994,65 +3024,31 @@ class ArchimateModelManager:
         return etree.tostring(root, encoding="unicode", pretty_print=True)
 
     def _sanitize_exchange_output(self, model: Model, content: str) -> str:
-        """Repair the schema-invalid shapes pyArchimate's exchange writer emits.
+        """Repair the schema-invalid shape pyArchimate's exchange writer emits.
 
-        Two separate defects, both still present in 1.12.0, both of the
-        same class — an IDREF pointing at an identifier the document
-        never declares:
+        Every view connection is written as
+        `xsi:type="Relationship" relationshipRef="…"`, including a
+        diagram-only note line, whose `ref` is a synthetic id that is
+        deliberately not in `model.rels_dict`: an IDREF pointing at an
+        identifier the document never declares. Still true in 2.3.x; see
+        `_rewrite_note_connectors_as_lines` for the repair.
 
-        1. View-level properties are written as `propertyDefinitionRef`
-           without a matching `<propertyDefinition>`.
-        2. Every view connection is written as
-           `xsi:type="Relationship" relationshipRef="…"`, including a
-           diagram-only note line, whose `ref` is a synthetic id that is
-           deliberately not in `model.rels_dict`.
-
-        See `_strip_dangling_view_properties` and
-        `_rewrite_note_connectors_as_lines` for what each repair does.
+        Up to 1.12.x this also dropped view-property references that had
+        no `<propertyDefinition>`. The 2.x writer declares them, so that
+        repair was removed (ARC-065.04) and view properties now survive
+        an exchange round trip; `_dangling_exchange_idrefs` in the tests
+        is what would catch an upstream regression.
         """
         # Trusted input: parses XML this process just generated.
         root = etree.fromstring(content.encode("utf-8"))
         namespace = root.tag.split("}")[0].lstrip("{")
-        properties_changed = self._strip_dangling_view_properties(root, namespace)
-        connectors_changed = self._rewrite_note_connectors_as_lines(
-            root,
-            namespace,
-            model,
-        )
-        if not (properties_changed or connectors_changed):
+        if not self._rewrite_note_connectors_as_lines(root, namespace, model):
             return content
         return etree.tostring(
             root,
             encoding="unicode",
             pretty_print=True,
         )
-
-    @staticmethod
-    def _strip_dangling_view_properties(root: Any, namespace: str) -> bool:
-        """Drop dangling view-property references from exchange XML.
-
-        pyArchimate's exchange writer (still true in 1.12.0) emits
-        `propertyDefinitionRef` entries for view-level properties but
-        never declares them in `<propertyDefinitions>`, producing
-        schema-invalid XML that no reader (including pyArchimate's own)
-        accepts. Until fixed upstream, strip the dangling references so
-        exchange exports stay valid; view properties remain fully
-        preserved in the native `archi` format.
-        """
-        defined = {
-            definition.get("identifier")
-            for definition in root.iter(f"{{{namespace}}}propertyDefinition")
-        }
-        changed = False
-        for prop in list(root.iter(f"{{{namespace}}}property")):
-            ref = prop.get("propertyDefinitionRef")
-            if ref and ref not in defined:
-                parent = prop.getparent()
-                parent.remove(prop)
-                changed = True
-                if len(parent) == 0:
-                    parent.getparent().remove(parent)
-        return changed
 
     def _rewrite_note_connectors_as_lines(
         self,
@@ -3152,11 +3148,8 @@ class ArchimateModelManager:
     def _connection_label_text(self, connection: Any) -> str | None:
         return layout.connection_label_text(connection)
 
-    def _route_or_simplify_connections(self, view: PyArchimateView) -> None:
-        layout.route_or_simplify_connections(view)
-
-    def _route_connections_around_nodes(self, view: PyArchimateView) -> None:
-        layout.route_connections_around_nodes(view)
+    def _route_view_connections(self, view: PyArchimateView) -> dict[str, Any]:
+        return layout.route_view_connections(view)
 
     def _is_coverage_view(
         self,
@@ -3292,7 +3285,7 @@ class ArchimateModelManager:
 
         if coverage_view is not None:
             self._layout_coverage_view_pairs(coverage_view)
-            self._route_or_simplify_connections(coverage_view)
+            self._route_view_connections(coverage_view)
 
         return {
             "coverage_view_id": getattr(coverage_view, "uuid", None),
@@ -3551,33 +3544,33 @@ class ArchimateModelManager:
     def _require_pyarchimate_layout_is_safe(self, view: PyArchimateView) -> None:
         """Refuse an upstream layout that would silently overlap nodes.
 
-        pyArchimate's `assign_grid_cells` never reads node width or
-        height: it hands out unique cells `grid_size` apart and trusts
-        every node to fit. One node a single pixel over that budget
-        produces overlapping rectangles, reported as success with no
-        warnings. An agent caller cannot see the diagram, so the only
-        honest option is to refuse before touching any coordinate.
+        Since pyArchimate 2.x, upstream widens a grid track for any node
+        larger than one cell, so a node that stays inside its own
+        rectangle can never collide. What it still cannot see is a
+        descendant sticking out past its parent's rectangle: it sizes
+        tracks from the parent's own `w`/`h`, so the protrusion can land
+        on a neighbour, reported as success with no warnings. An agent
+        caller cannot see the diagram, so the only honest option is to
+        refuse before touching any coordinate.
 
-        Overlaps would also break routing: an anchor landing inside a
-        neighbour makes the corridor search fail, silently degrading
-        every connection to a dogleg.
+        Overlaps would also break routing: the router cannot draw a
+        clean path out of a node buried in a neighbour, and degrades
+        those connections to compromise routes.
         """
-        oversized = layout.oversized_nodes_for_pyarchimate(view)
-        if not oversized:
+        protruding = layout.protruding_nodes_for_pyarchimate(view)
+        if not protruding:
             return
-        grid_size = int(layout.pyarchimate_grid_size())
         msg = (
             f"Layout engine 'pyarchimate' cannot lay out view '{view.name}': "
-            f"{len(oversized)} node(s) exceed the upstream {grid_size}px grid "
-            f"cell. The upstream engine has no collision detection and would "
-            f'overlap them. Use layout_engine="internal" (the default) for '
-            f"this view."
+            f"{len(protruding)} node(s) have child nodes outside their own "
+            f"rectangle. The upstream engine sizes its grid from each node's "
+            f"own box and would overlap them with their neighbours. Use "
+            f'layout_engine="internal" (the default) for this view.'
         )
         raise ModelOperationError(
             msg,
             {
-                "grid_size": grid_size,
-                "oversized_nodes": oversized,
+                "protruding_nodes": protruding,
                 "remedy": "internal",
             },
         )

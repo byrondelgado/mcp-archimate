@@ -1,10 +1,12 @@
 ---
+updated_date: '2026-12-02T15:00:01Z'
+date: '2026-07-27T21:38:00Z'
 id: decision-004
 title: 'Ship exactly two export formats; SVG is a rendering, not an export'
-date: '2026-07-27 21:38'
 status: accepted
 ---
 ## Context
+<!-- SECTION:CONTEXT:BEGIN -->
 
 Archi reads two different XML dialects, and confusing them wastes a user's time
 in a way that is hard to diagnose:
@@ -22,7 +24,9 @@ back, and importing it into Archi is impossible. Listing it beside the two real
 formats would invite agents to offer it as an export and users to expect a round
 trip that cannot exist.
 
+<!-- SECTION:CONTEXT:END -->
 ## Decision
+<!-- SECTION:DECISION:BEGIN -->
 
 **There are exactly two export formats**, both in `SUPPORTED_FORMATS`
 (`constants.py:19`): `archi` and `archimate`.
@@ -35,8 +39,9 @@ and never triggers a layout pass.
 Its `ToolAnnotations` say *idempotent*, not read-only — a tool that writes a file
 is not read-only even when it never mutates the model.
 
+<!-- SECTION:DECISION:END -->
 ## Consequences
-
+<!-- SECTION:CONSEQUENCES:BEGIN -->
 - Users must be told which format they want, and the docs must keep saying
   "opens directly" versus "must be imported". The default (`archimate`) is the
   one that needs importing, which is the more surprising of the two.
@@ -45,14 +50,16 @@ is not read-only even when it never mutates the model.
   folder ids, rewrites `influenceStrength` to Archi's `strength`, converts
   `AndJunction`/`OrJunction` to Archi's single `Junction` with a `type`
   attribute, and maps viewpoint slugs to Archi's canonical ids. Exchange export
-  is sanitised to drop dangling view-property references and to retype note
-  connectors as `xsi:type="Line"`.
-- A side effect worth knowing: because `_strip_dangling_view_properties` drops
-  every view property from exchange output, the coverage-view marker survives a
-  native round trip but not an exchange one. See the coverage-view decision.
+  is sanitised to retype note connectors as `xsi:type="Line"`. (Up to the
+  pyArchimate 1.12 pin it also dropped dangling view-property references; the
+  2.x writer declares them, so that repair was removed in ARC-065.04.)
+- View properties, including the coverage-view marker, now survive a round trip
+  through both formats. Under the 1.12 pin they were lost on an exchange round
+  trip. See the coverage-view decision.
 - Adding a third format is a real decision with writer and round-trip
   consequences, not a config entry.
 
-**Enforced by:** `SUPPORTED_FORMATS` in `constants.py`, the format check at
-`model_manager.py:3327`, and the separation of `render_view_to_svg_file` from the
+**Enforced by:** `SUPPORTED_FORMATS` in `constants.py`, the format check in
+`model_manager.py`, and the separation of `render_view_to_svg_file` from the
 export tools.
+<!-- SECTION:CONSEQUENCES:END -->

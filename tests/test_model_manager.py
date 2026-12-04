@@ -1,9 +1,9 @@
 import json
 from itertools import pairwise
-from types import SimpleNamespace
 
 import pytest
 from lxml import etree
+from pyArchimate.view.layout import LayoutResult
 from pyArchimate.viewpoint_registry import STANDARD_VIEWPOINTS
 
 from pyarchimate_mcp_server import layout as layout_module
@@ -647,18 +647,6 @@ def _collinear_overlaps(polylines):
     return overlaps
 
 
-def _overlap_span_total(polylines):
-    return sum(abs(length) for length in _collinear_overlaps(polylines))
-
-
-def _non_orthogonal_count(polylines):
-    return sum(
-        1
-        for _index, first, second in _segments(polylines)
-        if abs(first[0] - second[0]) >= 1 and abs(first[1] - second[1]) >= 1
-    )
-
-
 def _node_interior_crossings(view, polylines):
     rectangles = [
         (node.x + 2, node.y + 2, node.x + node.w - 2, node.y + node.h - 2)
@@ -686,13 +674,6 @@ def _node_interior_crossings(view, polylines):
 def _bendpoint_polylines(view):
     return [
         [(float(point.x), float(point.y)) for point in connection.get_all_bendpoints()]
-        for connection in sorted(view.conns, key=lambda conn: conn.uuid)
-    ]
-
-
-def _drawn_polylines(view):
-    return [
-        _polyline(connection)
         for connection in sorted(view.conns, key=lambda conn: conn.uuid)
     ]
 
@@ -743,187 +724,35 @@ def _build_shared_corridor_model(stacks=6):
     return manager, view
 
 
-def test_auto_layout_separates_connections_sharing_a_corridor(monkeypatch):
+def test_auto_layout_routes_with_the_same_router_as_auto_route_view():
+    """One routing routine: the layout epilogue and the tool draw identically."""
+    manager, view = _build_shared_corridor_model()
+    detail = manager.auto_layout_view(view.uuid)
+    laid_out = _bendpoint_snapshot(view)
+
+    assert detail.routing["router"] == "pyarchimate"
+    assert detail.routing["error"] is None
+    assert detail.routing["skipped_connection_ids"] == []
+    assert sorted(detail.routing["routed_connection_ids"]) == sorted(laid_out)
+
+    manager.auto_route_view(view.uuid)
+
+    assert _bendpoint_snapshot(view) == laid_out
+
+
+def test_auto_layout_routes_shared_corridors_apart_and_around_nodes():
+    """The measured reasons for switching routers (decision-011)."""
     manager, view = _build_shared_corridor_model()
     manager.auto_layout_view(view.uuid)
-    assert not layout_module.should_simplify_connection_routing(view), (
-        "fixture must be routed, otherwise the separation pass never runs"
-    )
 
-    separated = _bendpoint_polylines(view)
-    separated_drawn = _drawn_polylines(view)
-    separated_crossings = _node_interior_crossings(view, separated)
-
-    # Re-route the exact same geometry with the separation pass disabled, so
-    # before and after differ only by that pass.
-    monkeypatch.setattr(
-        layout_module,
-        "separate_collinear_connection_segments",
-        lambda routed, *_args: [list(path) for _connection, path in routed],
-    )
-    layout_module.route_or_simplify_connections(view)
-    plain = _bendpoint_polylines(view)
-
-    assert len(_collinear_overlaps(plain)) >= 10, (  # noqa: PLR2004
-        "fixture must actually crowd its corridors"
-    )
-    # Benefit: connections stop being drawn on top of each other.
-    assert len(_collinear_overlaps(separated)) * 2 <= len(_collinear_overlaps(plain))
-    assert _overlap_span_total(separated) < _overlap_span_total(plain)
-    # No regression: same routes, same orthogonality, same node clearance.
-    assert [len(path) for path in separated] == [len(path) for path in plain]
-    assert _non_orthogonal_count(separated_drawn) == _non_orthogonal_count(
-        _drawn_polylines(view),
-    )
-    assert separated_crossings <= _node_interior_crossings(view, plain)
+    routes = _bendpoint_polylines(view)
+    assert _node_interior_crossings(view, routes) == 0
+    # The MCP router left 54 collinear overlaps on this fixture.
+    assert len(_collinear_overlaps(routes)) <= 5  # noqa: PLR2004
 
 
-def _fake_node(x, y, width=160, height=80):
-    return SimpleNamespace(x=x, y=y, w=width, h=height)
-
-
-def _fake_connection(source, target):
-    return SimpleNamespace(source=source, target=target)
-
-
-def _obstacle_map(rectangles, resolution=10.0):
-    return layout_module.ObstacleMap(
-        rectangles,
-        resolution=resolution,
-        config=layout_module.RoutingConfig(),
-    )
-
-
-def _points(pairs):
-    return [layout_module.Point(float(x), float(y)) for x, y in pairs]
-
-
-def _coordinates(path):
-    return [(point.x, point.y) for point in path]
-
-
-def test_collinear_separation_reverts_a_displacement_that_enters_a_node():
-    # Two horizontal segments share the corridor at y=300. Spreading them
-    # pushes one down into a node whose interior starts at y=303.
-    blocker = layout_module.Rectangle(200.0, 301.0, 160.0, 80.0)
-    first = _points([(100, 400), (100, 300), (500, 300), (500, 400)])
-    second = _points([(150, 200), (150, 300), (450, 300), (450, 200)])
-    routed = [
-        (_fake_connection(_fake_node(20, 360), _fake_node(420, 360)), first),
-        (_fake_connection(_fake_node(70, 160), _fake_node(370, 160)), second),
-    ]
-
-    unguarded = layout_module.displace_collinear_segments(
-        [list(first), list(second)],
-        layout_module.COLLINEAR_SEPARATION_GAP,
-    )
-    assert any(
-        layout_module.segment_enters_rectangle(path[1], path[2], blocker)
-        for path in unguarded
-    ), "without a guard the helper pushes a segment into the node"
-
-    separated = layout_module.separate_collinear_connection_segments(
-        routed,
-        _obstacle_map([blocker]),
-        layout_module.RoutingConfig(),
-        [blocker],
-    )
-
-    assert not any(
-        layout_module.segment_enters_rectangle(path[index], path[index + 1], blocker)
-        for path in separated
-        for index in range(len(path) - 1)
-    )
-    # Only the offending displacement is reverted; the other one survives.
-    assert _coordinates(separated[1]) == _coordinates(second)
-    assert _coordinates(separated[0]) != _coordinates(first)
-
-
-def test_collinear_separation_keeps_node_anchors_on_their_centerlines():
-    source = _fake_node(100, 100)  # centre (180, 140)
-    anchor_path = _points([(305, 140), (700, 140), (700, 300)])
-    interior_path = _points([(400, 60), (400, 140), (900, 140), (900, 60)])
-    routed = [
-        (_fake_connection(source, _fake_node(620, 260)), anchor_path),
-        (_fake_connection(_fake_node(320, 20), _fake_node(820, 20)), interior_path),
-    ]
-
-    unguarded = layout_module.displace_collinear_segments(
-        [list(anchor_path), list(interior_path)],
-        layout_module.COLLINEAR_SEPARATION_GAP,
-    )
-    assert unguarded[0][0].y != anchor_path[0].y, (
-        "without a guard the helper slides the anchor off the node centerline"
-    )
-
-    separated = layout_module.separate_collinear_connection_segments(
-        routed,
-        _obstacle_map([]),
-        layout_module.RoutingConfig(),
-        [],
-    )
-
-    assert _coordinates(separated[0]) == _coordinates(anchor_path)
-    assert separated[0][0].y == source.y + (source.h / 2)
-    assert _coordinates(separated[1]) != _coordinates(interior_path)
-
-
-def test_anchor_displacement_is_allowed_only_along_the_stub_axis():
-    node = _fake_node(100, 100)  # centre (180, 140)
-    below = layout_module.Point(180.0, 225.0)  # exits the bottom edge
-    clearance = float(layout_module.RoutingConfig().node_clearance)
-
-    assert layout_module.anchor_displacement_allowed(node, below, "h", 20.0, clearance)
-    assert not layout_module.anchor_displacement_allowed(
-        node,
-        below,
-        "v",
-        20.0,
-        clearance,
-    ), "a sideways shift takes the anchor off the centerline"
-    # The anchor sits 45px below the edge, so it may come back 20px (leaving
-    # exactly the 25px clearance) but not 30px.
-    assert layout_module.anchor_displacement_allowed(node, below, "h", -20.0, clearance)
-    assert not layout_module.anchor_displacement_allowed(
-        node,
-        below,
-        "h",
-        -30.0,
-        clearance,
-    ), "a shift back toward the node breaks its clearance"
-
-
-def test_collinear_separation_leaves_untangled_routes_untouched():
-    first = _points([(100, 100), (100, 200), (300, 200)])
-    second = _points([(600, 600), (600, 800), (900, 800)])
-    routed = [
-        (_fake_connection(_fake_node(20, 60), _fake_node(220, 160)), first),
-        (_fake_connection(_fake_node(520, 560), _fake_node(820, 760)), second),
-    ]
-
-    separated = layout_module.separate_collinear_connection_segments(
-        routed,
-        _obstacle_map([]),
-        layout_module.RoutingConfig(),
-        [],
-    )
-
-    assert [_coordinates(path) for path in separated] == [
-        _coordinates(first),
-        _coordinates(second),
-    ]
-    assert (
-        layout_module.separate_collinear_connection_segments(
-            [],
-            _obstacle_map([]),
-            layout_module.RoutingConfig(),
-            [],
-        )
-        == []
-    )
-
-
-def test_auto_layout_simplifies_dense_view_relationship_routes():
+def test_auto_layout_routes_dense_views_too():
+    """Dense views used to keep straight lines, drawn through nodes in Archi."""
     manager = ArchimateModelManager()
     manager.create_new_model("Dense Routing Test")
     elements = [
@@ -951,10 +780,13 @@ def test_auto_layout_simplifies_dense_view_relationship_routes():
             )
             manager.add_connection_to_view(view.uuid, relationship.uuid)
 
-    manager.auto_layout_view(view.uuid)
+    detail = manager.auto_layout_view(view.uuid)
 
     assert len(view.conns) == expected_relationship_count
-    assert all(not list(connection.get_all_bendpoints()) for connection in view.conns)
+    assert layout_module.is_dense_connection_view(view)
+    assert detail.routing["error"] is None
+    assert detail.routing["skipped_connection_ids"] == []
+    assert all(list(connection.get_all_bendpoints()) for connection in view.conns)
 
 
 def test_auto_layout_reflows_compact_dense_existing_layout_into_lanes():
@@ -1013,7 +845,7 @@ def test_auto_layout_reflows_compact_dense_existing_layout_into_lanes():
 
     assert relationship_count == expected_relationship_count
     assert updated_y_span > original_y_span
-    assert all(not list(connection.get_all_bendpoints()) for connection in view.conns)
+    assert all(list(connection.get_all_bendpoints()) for connection in view.conns)
     assert all(not connection.show_label for connection in view.conns)
     assert all(
         connection.line_color == SECONDARY_DENSE_RELATIONSHIP_LINE_COLOR
@@ -1736,6 +1568,24 @@ def _overlapping_node_pairs(view):
     ]
 
 
+def _assert_placed_on_upstream_grid(nodes, expected_count):
+    """Assert nodes sit on the upstream engine's grid, one cell each.
+
+    Exact coordinates are deliberately not pinned: since pyArchimate 2.x
+    a node larger than one cell widens its whole column or row, so the
+    offsets depend on node sizes as well as the grid. What holds for any
+    grid size is that placement starts at the margin and every
+    coordinate is a whole number of cells away from it.
+    """
+    config = layout_module.pyarchimate_layout_config()
+    points = sorted((node.x, node.y) for node in nodes)
+    assert len(set(points)) == expected_count, "two nodes share a cell"
+    assert points[0] == (config.margin, config.margin)
+    for x, y in points:
+        assert (x - config.margin) % config.grid_size == 0, (x, y)
+        assert (y - config.margin) % config.grid_size == 0, (x, y)
+
+
 def _build_flat_pyarchimate_fixture(manager):
     """Flat view of default-sized nodes: suitable for the upstream engine."""
     actor = manager.add_archimate_element("Customer", "BusinessActor")
@@ -1826,61 +1676,107 @@ def test_pyarchimate_layout_engine_still_routes_connections():
     assert bendpoints > 0, "MCP routing must still bend connections"
 
 
-def test_pyarchimate_layout_engine_refuses_views_with_oversized_nodes():
-    """The guard is the feature: upstream would overlap these silently."""
+def test_pyarchimate_layout_engine_places_nodes_larger_than_a_grid_cell():
+    """Since 2.x upstream widens a track for a large node instead of overlapping."""
     manager = ArchimateModelManager()
-    manager.create_new_model("Upstream Guard Test")
+    manager.create_new_model("Upstream Wide Node Test")
     wide = manager.add_archimate_element("Customer Relationship Mgmt", "Node")
-    narrow = manager.add_archimate_element("Ledger", "ApplicationComponent")
-    view = manager.create_view("Wide View")
-    manager.add_node_to_view(view.uuid, wide.uuid, x=10, y=10, width=300, height=90)
-    manager.add_node_to_view(view.uuid, narrow.uuid, x=400, y=10)
-    geometry_before = _node_geometry(view)
-
-    with pytest.raises(ModelOperationError) as excinfo:
-        manager.auto_layout_view(view.uuid, layout_engine="pyarchimate")
-
-    details = excinfo.value.details
-    # Read from upstream, never hardcoded: an upstream default change
-    # must retune the guard instead of silently invalidating it.
-    assert details["grid_size"] == int(layout_module.pyarchimate_grid_size())
-    assert [node["element_name"] for node in details["oversized_nodes"]] == [
-        "Customer Relationship Mgmt",
+    tall = manager.add_archimate_element("Ledger", "ApplicationComponent")
+    neighbours = [
+        manager.add_archimate_element(f"Service {index}", "ApplicationService")
+        for index in range(4)
     ]
-    assert details["remedy"] == "internal"
-    # Refused before any placement write: the view is left untouched.
-    assert _node_geometry(view) == geometry_before
-    # And the same view still lays out with the default engine.
-    manager.auto_layout_view(view.uuid)
-    assert _node_geometry(view) != geometry_before
+    view = manager.create_view("Wide View")
+    grid_size = layout_module.pyarchimate_grid_size()
+    manager.add_node_to_view(
+        view.uuid, wide.uuid, width=int(grid_size * 2.5), height=90
+    )
+    manager.add_node_to_view(
+        view.uuid, tall.uuid, width=120, height=int(grid_size * 1.5)
+    )
+    for element in neighbours:
+        manager.add_node_to_view(view.uuid, element.uuid)
+
+    manager.auto_layout_view(view.uuid, layout_engine="pyarchimate")
+
+    assert _overlapping_node_pairs(view) == []
 
 
-def test_pyarchimate_guard_measures_the_whole_subtree_not_just_the_parent():
-    """An Archi-imported child can stick out past its parent's rectangle."""
-    manager = ArchimateModelManager()
-    manager.create_new_model("Upstream Subtree Guard Test")
-    group = manager.add_archimate_element("Domain", "Grouping")
-    member = manager.add_archimate_element("Service", "ApplicationService")
+def _build_protruding_child_view(manager, *, parent_type):
+    """A child dragged past its parent's edge — what an Archi import can hold."""
+    parent = manager.add_archimate_element("Platform", parent_type)
+    child = manager.add_archimate_element("Runtime", "SystemSoftware")
+    # Same ArchiMate layer as the parent, so upstream puts them in one row.
+    neighbours = [
+        manager.add_archimate_element(f"Neighbour {index}", "Node")
+        for index in range(2)
+    ]
     view = manager.create_view("Protruding View")
-    group_node = manager.add_node_to_view(
+    parent_node = manager.add_node_to_view(
         view.uuid,
-        group.uuid,
+        parent.uuid,
         x=0,
         y=0,
         width=200,
-        height=200,
+        height=120,
     )
-    # Child protrudes far past the parent box; the parent alone would pass.
-    group_node.add(
-        ref=manager.get_element_by_id(member.uuid),
-        x=100,
-        y=100,
+    # The parent box alone fits a cell; the child sticks far out past it.
+    parent_node.add(
+        ref=manager.get_element_by_id(child.uuid),
+        x=120,
+        y=40,
         w=400,
-        h=80,
+        h=60,
+    )
+    for index, neighbour in enumerate(neighbours):
+        manager.add_node_to_view(view.uuid, neighbour.uuid, x=600 + 200 * index, y=0)
+    return view
+
+
+def test_pyarchimate_guard_refuses_a_child_protruding_from_its_parent():
+    """The one case 2.x still overlaps: tracks are sized from the parent's box."""
+    manager = ArchimateModelManager()
+    manager.create_new_model("Upstream Protrusion Guard Test")
+    view = _build_protruding_child_view(manager, parent_type="Node")
+    geometry_before = _node_geometry(view)
+
+    with pytest.raises(ModelOperationError, match="outside their own") as excinfo:
+        manager.auto_layout_view(view.uuid, layout_engine="pyarchimate")
+
+    details = excinfo.value.details
+    assert [node["element_name"] for node in details["protruding_nodes"]] == [
+        "Platform",
+    ]
+    protruding = details["protruding_nodes"][0]
+    assert protruding["subtree_bounds"]["w"] > protruding["bounds"]["w"]
+    assert details["remedy"] == "internal"
+    # Refused before any placement write.
+    assert _node_geometry(view) == geometry_before
+
+
+def test_pyarchimate_guard_is_load_bearing_for_a_protruding_child(monkeypatch):
+    """Without the guard, upstream really does overlap the protruding child."""
+    manager = ArchimateModelManager()
+    manager.create_new_model("Upstream Protrusion Control Test")
+    view = _build_protruding_child_view(manager, parent_type="Node")
+    monkeypatch.setattr(
+        layout_module, "protruding_nodes_for_pyarchimate", lambda _view: []
     )
 
-    with pytest.raises(ModelOperationError, match="exceed the upstream"):
-        manager.auto_layout_view(view.uuid, layout_engine="pyarchimate")
+    manager.auto_layout_view(view.uuid, layout_engine="pyarchimate")
+
+    assert _overlapping_node_pairs(view) != []
+
+
+def test_pyarchimate_guard_admits_a_grouping_grown_around_its_child():
+    """The prologue grows a Grouping around its members, so nothing protrudes."""
+    manager = ArchimateModelManager()
+    manager.create_new_model("Upstream Grouping Guard Test")
+    view = _build_protruding_child_view(manager, parent_type="Grouping")
+
+    manager.auto_layout_view(view.uuid, layout_engine="pyarchimate")
+
+    assert _overlapping_node_pairs(view) == []
 
 
 def test_pyarchimate_layout_engine_never_adds_layer_bands():
@@ -1983,8 +1879,8 @@ def test_create_model_from_spec_forwards_the_per_view_layout_engine():
 
     view = manager.get_view_by_id(result["view_ids_by_ref"]["overview"])
     assert _overlapping_node_pairs(view) == []
-    # Upstream places on its own coarse grid, starting at margin 20.
-    assert sorted((node.x, node.y) for node in view.nodes) == [(20, 20), (260, 20)]
+    # Upstream places on its own coarse grid, starting at the margin.
+    _assert_placed_on_upstream_grid(view.nodes, expected_count=2)
 
 
 def test_create_model_from_spec_rejects_an_unknown_per_view_layout_engine():
@@ -2531,10 +2427,9 @@ def test_pyarchimate_layout_engine_preserves_note_coordinates():
         y=40,
         connect_to_node_ids=[actor_node.uuid],
     )
-    # A wide note must not trip the upstream suitability guard. Upstream
-    # does place notes, but their pinned coordinates are written back
-    # afterwards, so the cell it chose is discarded — and since it never
-    # reads w/h, an oversized note cannot displace anything else either.
+    # A wide top-level note must not trip the upstream suitability guard.
+    # Upstream does place notes, but their pinned coordinates are written
+    # back afterwards, so the cell it chose is discarded.
     wide = manager.add_note_to_view(
         view.uuid,
         "A deliberately wide annotation",
@@ -2549,10 +2444,10 @@ def test_pyarchimate_layout_engine_preserves_note_coordinates():
 
     assert (note.x, note.y) == (600, 40)
     assert (wide_note.x, wide_note.y) == (900, 600)
-    assert sorted((node.x, node.y) for node in view.nodes if node.cat == "Element") == [
-        (20, 20),
-        (260, 20),
-    ]
+    _assert_placed_on_upstream_grid(
+        [node for node in view.nodes if node.cat == "Element"],
+        expected_count=2,
+    )
 
 
 def _build_view_with_note_nested_in_a_group(
@@ -2563,9 +2458,10 @@ def _build_view_with_note_nested_in_a_group(
 ):
     """A Note dropped inside a Grouping — what Archi writes, and imports.
 
-    Deliberately compact: with the default note size the whole group subtree
-    stays inside the upstream 240px grid cell, so the `pyarchimate`
-    suitability guard admits the view and both engines run on one fixture.
+    With the default note size the note stays inside the group's
+    rectangle, so the `pyarchimate` suitability guard (which refuses only
+    a subtree sticking out of its own box) admits the view and both
+    engines run on one fixture.
     """
     manager = ArchimateModelManager()
     manager.create_new_model("Nested Note Fixture")
@@ -2675,7 +2571,7 @@ def test_routed_connections_avoid_note_nodes():
     )
     note = _view_node_by_id(view, result["node_id"])
 
-    layout_module.route_connections_around_nodes(view)
+    layout_module.route_view_connections(view)
 
     points = _polyline(connection)
     assert list(connection.get_all_bendpoints()), "the note must bend the route"
@@ -2915,6 +2811,36 @@ def _dangling_exchange_idrefs(content):
         if unresolved:
             dangling[attribute] = unresolved
     return dangling
+
+
+def test_exchange_round_trip_keeps_view_properties_and_the_coverage_marker():
+    """pyArchimate 2.x declares view property definitions, so nothing is stripped.
+
+    Up to 1.12.x the exchange writer left view properties undeclared and
+    the export dropped them, so the coverage view could only be
+    recognized again by passing `coverage_view_name` (decision-008).
+    """
+    manager = ArchimateModelManager()
+    manager.create_new_model("View Property Round Trip")
+    component = manager.add_archimate_element("Billing", "ApplicationComponent")
+    service = manager.add_archimate_element("Invoicing", "ApplicationService")
+    manager.add_archimate_relationship(component.uuid, service.uuid, "Realization")
+    authored = manager.create_view("Authored View")
+    authored.prop("team", "payments")
+    manager.ensure_all_relationships_in_views(coverage_view_name="Custom Coverage")
+
+    content = manager.get_model_content_as_string(output_format="archimate")
+
+    assert _dangling_exchange_idrefs(content) == {}
+    reloaded = ArchimateModelManager()
+    reloaded.load_model_from_string(content)
+    views = {view.name: view for view in reloaded.list_views()}
+    assert views["Authored View"].prop("team") == "payments"
+    assert layout_module.is_coverage_view(views["Authored View"]) is False
+    # Recognized by the marker alone: the name is not passed again.
+    coverage = views["Custom Coverage"]
+    assert coverage.prop(COVERAGE_VIEW_PROPERTY_KEY) == COVERAGE_VIEW_PROPERTY_VALUE
+    assert layout_module.is_coverage_view(coverage) is True
 
 
 def test_exchange_export_declares_every_idref_it_references():
@@ -3555,36 +3481,6 @@ def test_auto_layout_layer_bands_can_be_disabled_and_skip_single_layer():
     ]
 
 
-def test_failed_corridor_search_falls_back_to_orthogonal_dogleg(monkeypatch):
-    manager = ArchimateModelManager()
-    manager.create_new_model("Dogleg Test")
-    source = manager.add_archimate_element("Source", "ApplicationComponent")
-    target = manager.add_archimate_element("Target", "Node")
-    relationship = manager.add_archimate_relationship(
-        source.uuid,
-        target.uuid,
-        "Serving",
-    )
-    view = manager.create_view("Dogleg View")
-    manager.add_node_to_view(view.uuid, source.uuid, x=40, y=40)
-    manager.add_node_to_view(view.uuid, target.uuid, x=900, y=700)
-    connection = manager.add_connection_to_view(view.uuid, relationship.uuid)
-
-    # Simulate corridor-search exhaustion (the tall-canvas failure mode).
-    from pyarchimate_mcp_server import layout as layout_module
-
-    monkeypatch.setattr(
-        layout_module.ObstacleMap,
-        "find_corridor",
-        lambda *_args, **_kwargs: None,
-    )
-    manager._route_connections_around_nodes(view)  # noqa: SLF001
-
-    points = _polyline(connection)
-    assert len(connection.get_all_bendpoints()) >= 3  # noqa: PLR2004
-    assert _is_orthogonal(points), "fallback must never be a straight diagonal"
-
-
 def _build_large_fixture_model(stacks=20):
     """Deterministic multi-layer model big enough to cross dense thresholds.
 
@@ -3689,9 +3585,10 @@ def test_large_fixture_engages_dense_view_policies():
 
     from pyarchimate_mcp_server import layout as layout_module
 
-    assert layout_module.should_simplify_connection_routing(view) is True
-    # Dense simplification: straight lines only, no bendpoints anywhere.
-    assert all(not list(c.get_all_bendpoints()) for c in view.conns)
+    assert layout_module.is_dense_connection_view(view) is True
+    # Dense views are routed like any other since the switch to upstream
+    # routing (decision-011); only the label policy still keys on density.
+    assert all(list(c.get_all_bendpoints()) for c in view.conns)
     # Dense label policy: only primary flow labels stay, secondaries muted.
     hidden = [c for c in view.conns if c.show_label is False]
     assert hidden, "dense label policy should hide secondary labels"
@@ -3974,3 +3871,231 @@ def test_repair_preserving_relationship_ids_still_works():
 
     assert result["applied_count"] == 1
     assert "id-keep-me" in manager.get_active_model().rels_dict
+
+
+# --- auto_route_view: pyArchimate's own router, routing only (ARC-065.06) ---
+
+
+def _bendpoint_snapshot(view):
+    return {
+        connection.uuid: [(point.x, point.y) for point in connection.bendpoints]
+        for connection in view.conns
+    }
+
+
+def _drawn_route_enters(connection, rect):
+    """True when a drawn segment enters `rect` (x, y, w, h) past its border."""
+    x, y, width, height = rect
+    inset = (x + 2, y + 2, width - 4, height - 4)
+    return any(
+        _segment_crosses_rect(first, second, inset)
+        for first, second in pairwise(_polyline(connection))
+    )
+
+
+def test_auto_route_view_routes_every_connection_and_never_moves_a_node():
+    manager, view = _build_shared_corridor_model()
+    manager.auto_layout_view(view.uuid)
+    geometry_before = _node_geometry(view)
+
+    outcome = manager.auto_route_view(view.uuid)
+
+    assert _node_geometry(view) == geometry_before
+    assert outcome["connection_count"] == len(view.conns)
+    assert sorted(outcome["routed_connection_ids"]) == sorted(
+        connection.uuid for connection in view.conns
+    )
+    assert outcome["skipped_connection_ids"] == []
+    # Upstream routes around nodes rather than through them.
+    assert _node_interior_crossings(view, _bendpoint_polylines(view)) == 0
+
+
+def test_auto_route_view_is_idempotent():
+    manager, view = _build_shared_corridor_model()
+    manager.auto_layout_view(view.uuid)
+
+    manager.auto_route_view(view.uuid)
+    first = _bendpoint_snapshot(view)
+    manager.auto_route_view(view.uuid)
+
+    assert _bendpoint_snapshot(view) == first
+
+
+def test_auto_route_view_avoids_nested_nodes_at_their_canvas_position():
+    """Children are obstacles at their real (absolute) position; parents are not."""
+    manager = ArchimateModelManager()
+    manager.create_new_model("Nested Routing Test")
+    left = manager.add_archimate_element("Left", "ApplicationComponent")
+    right = manager.add_archimate_element("Right", "ApplicationComponent")
+    host = manager.add_archimate_element("Host", "Node")
+    device = manager.add_archimate_element("Device", "Device")
+    relationship = manager.add_archimate_relationship(left.uuid, right.uuid, "Flow")
+    view = manager.create_view("Nested Routing View")
+    manager.add_node_to_view(view.uuid, left.uuid, x=0, y=200, width=160, height=80)
+    manager.add_node_to_view(view.uuid, right.uuid, x=900, y=200, width=160, height=80)
+    host_node = manager.add_node_to_view(
+        view.uuid, host.uuid, x=300, y=40, width=440, height=400
+    )
+    # The child sits squarely on the straight line between the endpoints.
+    child = host_node.add(
+        ref=manager.get_element_by_id(device.uuid), x=440, y=200, w=160, h=80
+    )
+    manager.add_connection_to_view(view.uuid, relationship.uuid)
+    connection = view.conns[0]
+    child_rect = (float(child.x), float(child.y), float(child.w), float(child.h))
+    assert _drawn_route_enters(connection, child_rect), (
+        "fixture: the unrouted line must cross the nested child"
+    )
+
+    outcome = manager.auto_route_view(view.uuid)
+
+    assert outcome["routed_connection_ids"] == [connection.uuid]
+    assert not _drawn_route_enters(connection, child_rect)
+
+
+def test_auto_route_view_keeps_notes_in_place_and_routes_around_them():
+    manager = ArchimateModelManager()
+    manager.create_new_model("Note Routing Test")
+    left = manager.add_archimate_element("Left", "ApplicationComponent")
+    right = manager.add_archimate_element("Right", "ApplicationComponent")
+    relationship = manager.add_archimate_relationship(left.uuid, right.uuid, "Flow")
+    view = manager.create_view("Note Routing View")
+    manager.add_node_to_view(view.uuid, left.uuid, x=0, y=200, width=160, height=80)
+    manager.add_node_to_view(view.uuid, right.uuid, x=700, y=200, width=160, height=80)
+    manager.add_connection_to_view(view.uuid, relationship.uuid)
+    note = manager.add_note_to_view(
+        view.uuid, "Owned by payments", x=340, y=190, width=180, height=100
+    )
+    note_node = _view_node_by_id(view, note["node_id"])
+    note_rect = (
+        float(note_node.x),
+        float(note_node.y),
+        float(note_node.w),
+        float(note_node.h),
+    )
+    flow = next(conn for conn in view.conns if conn.ref == relationship.uuid)
+    assert _drawn_route_enters(flow, note_rect), "fixture: note must block the line"
+
+    manager.auto_route_view(view.uuid)
+
+    assert (note_node.x, note_node.y) == (340, 190)
+    assert not _drawn_route_enters(flow, note_rect)
+
+
+def test_auto_route_view_does_not_treat_layer_bands_as_obstacles():
+    """A band encloses its members; as an obstacle it would box in every anchor."""
+    manager = ArchimateModelManager()
+    manager.create_new_model("Band Routing Test")
+    view = _make_two_layer_view(manager)
+    manager.auto_layout_view(view.uuid)
+    assert [node for node in view.nodes if node.cat == "Container"]
+
+    outcome = manager.auto_route_view(view.uuid)
+
+    assert outcome["skipped_connection_ids"] == []
+    # A relaxed clearance is fine in a tight banded layout; a fallback or a
+    # route still crossing a node is what a boxed-in anchor would produce.
+    assert not [
+        warning
+        for warning in outcome["warnings"]
+        if "fallback" in warning or "still crosses" in warning
+    ]
+    assert all(connection.bendpoints for connection in view.conns)
+
+
+def test_auto_route_view_reports_a_connection_upstream_did_not_rewrite(
+    monkeypatch,
+):
+    """Skipped connections are told apart by what upstream rewrote, not by text."""
+    manager, view = _build_shared_corridor_model(stacks=2)
+    manager.auto_layout_view(view.uuid)
+    before = _bendpoint_snapshot(view)
+    first, *rest = view.conns
+
+    def route_only_the_first(route_view, _config):
+        first.remove_all_bendpoints()
+        first.add_bendpoint(layout_module.Point(1.0, 2.0))
+        return LayoutResult(
+            success=True,
+            view_id=route_view.uuid,
+            algorithm_used="auto_route",
+            elements_processed=0,
+            connections_processed=1,
+            layout_time_ms=0.0,
+            warnings=["auto_route: something about the others"],
+        )
+
+    monkeypatch.setattr(layout_module, "auto_route", route_only_the_first)
+
+    outcome = manager.auto_route_view(view.uuid)
+
+    assert outcome["routed_connection_ids"] == [first.uuid]
+    assert outcome["skipped_connection_ids"] == [conn.uuid for conn in rest]
+    assert outcome["warnings"] == ["auto_route: something about the others"]
+    for connection in rest:
+        assert _bendpoint_snapshot(view)[connection.uuid] == before[connection.uuid]
+    # The tracking wrapper never outlives the call.
+    assert "remove_all_bendpoints" not in vars(first)
+
+
+def test_auto_route_view_restores_the_view_when_upstream_fails(monkeypatch):
+    """Upstream can fail after clearing bendpoints; the view must not stay half done."""
+    manager, view = _build_shared_corridor_model(stacks=2)
+    manager.auto_layout_view(view.uuid)
+    bendpoints_before = _bendpoint_snapshot(view)
+    geometry_before = _node_geometry(view)
+    assert any(bendpoints_before.values()), "fixture must start with bendpoints"
+
+    def fail_half_way(route_view, _config):
+        for connection in route_view.conns[: len(route_view.conns) // 2]:
+            connection.remove_all_bendpoints()
+        route_view.nodes[0].x += 500
+        return LayoutResult(
+            success=False,
+            view_id=route_view.uuid,
+            algorithm_used="auto_route",
+            elements_processed=0,
+            connections_processed=0,
+            layout_time_ms=0.0,
+            error_message="boom",
+        )
+
+    monkeypatch.setattr(layout_module, "auto_route", fail_half_way)
+
+    with pytest.raises(ModelOperationError, match="boom"):
+        manager.auto_route_view(view.uuid)
+
+    assert _bendpoint_snapshot(view) == bendpoints_before
+    assert _node_geometry(view) == geometry_before
+
+
+def test_auto_route_view_refuses_a_node_move_even_on_success(monkeypatch):
+    manager, view = _build_shared_corridor_model(stacks=2)
+    manager.auto_layout_view(view.uuid)
+    geometry_before = _node_geometry(view)
+
+    def move_a_node(route_view, _config):
+        route_view.nodes[0].x += 40
+        return LayoutResult(
+            success=True,
+            view_id=route_view.uuid,
+            algorithm_used="auto_route",
+            elements_processed=0,
+            connections_processed=0,
+            layout_time_ms=0.0,
+        )
+
+    monkeypatch.setattr(layout_module, "auto_route", move_a_node)
+
+    with pytest.raises(ModelOperationError, match=r"moved \d+ node"):
+        manager.auto_route_view(view.uuid)
+
+    assert _node_geometry(view) == geometry_before
+
+
+def test_auto_route_view_rejects_an_unknown_view():
+    manager = ArchimateModelManager()
+    manager.create_new_model("Unknown View Routing Test")
+
+    with pytest.raises(ViewNotFoundError):
+        manager.auto_route_view("id-no-such-view")

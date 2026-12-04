@@ -171,7 +171,7 @@ uv pip install --python /tmp/check/bin/python \
   --extra-index-url https://pypi.org/simple/ \
   --index-strategy unsafe-best-match \
   mcp-archimate
-uv run python scripts/smoke_test_mcp.py /tmp/check/bin/mcp-archimate --expect-tools 45
+uv run python scripts/smoke_test_mcp.py /tmp/check/bin/mcp-archimate --expect-tools 46
 ```
 
 The `--extra-index-url` and `--index-strategy` are needed because dependencies
@@ -208,9 +208,14 @@ Official `actions/*` do publish floating majors, so `@v7` is fine there.
 Recorded for reference and for anyone forking this. No API token is stored
 anywhere; publishing is entirely OIDC.
 
+> The repository moved from `byrondelgado/mcp-archimate` to
+> `pyArchimate/mcp-archimate` on 2026-12-03. Trusted Publishing is keyed on
+> the owner, so the PyPI and TestPyPI publishers and both GitHub environments
+> below must be registered again for `pyArchimate` before the next release.
+
 | Where | What |
 | --- | --- |
-| [PyPI](https://pypi.org/manage/account/publishing/) | Trusted Publisher: project `mcp-archimate`, owner `byrondelgado`, repo `mcp-archimate`, workflow `release.yml`, environment `pypi` |
+| [PyPI](https://pypi.org/manage/account/publishing/) | Trusted Publisher: project `mcp-archimate`, owner `pyArchimate`, repo `mcp-archimate`, workflow `release.yml`, environment `pypi` |
 | [TestPyPI](https://test.pypi.org/manage/account/publishing/) | identical, environment `testpypi` |
 | GitHub → Settings → Environments | `pypi` with a **required reviewer**; `testpypi` with none |
 

@@ -33,13 +33,14 @@ The ArchiMate MCP server exposes ArchiMate model operations over MCP:
 - Higher-level generation: create a full model from a structured JSON specification with rollback on failure.
 - Validation and summaries: validate visual references, validate semantics, summarize model/view contents, count by type, and list orphan elements.
 - Data export: export a native `.archimate` file, return XML content, or export elements and relationships as CSV strings.
+- Connection routing on its own: re-route a view's connections with pyArchimate's router without moving any node (`auto_route_view`).
 - Visual review: render one view to an SVG file (`render_view_to_svg_file`) so a person can see the diagram without Archi. SVG is a rendering, not a model format — it is not importable into Archi and does not replace the two export formats.
 
 The server currently manages one active model per server process. Creating or loading a model replaces the current active model. Model state is kept in memory until a client exports it with `export_model_to_file` or `export_model_content`.
 
 ## Requirements
 
-- Python 3.10 or newer.
+- Python 3.11 or newer.
 - An MCP client — Claude Code, Claude Desktop, Codex, MCP Inspector, or your own.
 - [uv](https://docs.astral.sh/uv/) if you want the one-line `uvx` install, or if
   you are working from a checkout. Not required if you `pip install` instead.
@@ -47,7 +48,7 @@ The server currently manages one active model per server process. Creating or lo
 The project's runtime dependencies are:
 
 - `mcp` (>= 1.28.1, < 2.0.0)
-- `pyArchimate` (1.12.x)
+- `pyArchimate` (2.4.x)
 - `pydantic`
 - `lxml`
 
@@ -72,7 +73,7 @@ pipx run mcp-archimate
 pip install mcp-archimate
 ```
 
-Requires Python 3.10 or newer. The server needs no API keys and no configuration
+Requires Python 3.11 or newer. The server needs no API keys and no configuration
 file. Two optional environment variables confine the file tools — see
 [Security Model](#security-model).
 
@@ -82,7 +83,7 @@ Only needed if you are changing the server itself. See
 [CONTRIBUTING.md](../CONTRIBUTING.md) for the full workflow.
 
 ```bash
-git clone https://github.com/byrondelgado/mcp-archimate.git
+git clone https://github.com/pyArchimate/mcp-archimate.git
 cd mcp-archimate
 uv sync --all-groups
 ```
@@ -782,7 +783,7 @@ Returns `data.is_valid`, `data.invalid_connection_ids`, `data.invalid_node_ids`,
 
 Errors: `ModelNotFoundError`.
 
-Note for existing users: with the pinned pyArchimate 1.12.x, the underlying orphan-connection check actually reports results. Earlier 1.11.x releases could not, so `validate_model` was effectively always valid on that dimension. A model that carries orphan visual connections — typically hand-edited or produced by another tool — may now report `is_valid: false` where it previously reported `true`. The same result feeds `build_quality_report`, `inspect_active_model`, the `pyarchimate://activemodel/validation` resource, and the export quality gate, so such a model can now be blocked by `quality_gate="strict"`. Models built through this server's own tools are unaffected: deleting an element or relationship also removes its view nodes and connections.
+Note for existing users: since pyArchimate 1.12.x (the pin is now 2.4.x), the underlying orphan-connection check actually reports results. Earlier 1.11.x releases could not, so `validate_model` was effectively always valid on that dimension. A model that carries orphan visual connections — typically hand-edited or produced by another tool — may now report `is_valid: false` where it previously reported `true`. The same result feeds `build_quality_report`, `inspect_active_model`, the `pyarchimate://activemodel/validation` resource, and the export quality gate, so such a model can now be blocked by `quality_gate="strict"`. Models built through this server's own tools are unaffected: deleting an element or relationship also removes its view nodes and connections.
 
 #### `validate_semantics`
 
@@ -877,7 +878,7 @@ Returns `data.element_types_by_category`, `data.relationship_types`, `data.viewp
 
 Both namespaces are accepted, and they **overlap without either containing the other**: `capability`, `migration`, `organization`, `physical`, `stakeholder`, `strategy` and `technology` appear in both, while `business` is a slug only and `business_process_cooperation` is an Archi id only. There is no rule of thumb that gets this right — a plausible-looking name such as `business_process` is in neither list. Read the value from this tool rather than inferring it from a viewpoint's English name. Invalid values are rejected before the view is created or changed, and the error returns the same two catalogues in `error.details`.
 
-The catalogue exposed by the MCP with the currently pinned pyArchimate 1.12.x contains 63 element types and 11 relationship types. It covers ArchiMate concepts used in Archi's Strategy, Business, Application, Technology, Motivation, Implementation, Other, Relations, and Views model tree folders. Diagram-only Archi annotations are not ArchiMate model concepts and are not in this catalogue: Notes are supported as *visual* view annotations through [`add_note_to_view`](#add_note_to_view) rather than as a type you can pass to `add_element`, and Legends are not supported. Because the catalogue is derived from the installed library rather than hardcoded, call this tool rather than assuming the lists below never change.
+The catalogue exposed by the MCP with the currently pinned pyArchimate 2.4.x contains 63 element types and 11 relationship types. It covers ArchiMate concepts used in Archi's Strategy, Business, Application, Technology, Motivation, Implementation, Other, Relations, and Views model tree folders. Diagram-only Archi annotations are not ArchiMate model concepts and are not in this catalogue: Notes are supported as *visual* view annotations through [`add_note_to_view`](#add_note_to_view) rather than as a type you can pass to `add_element`, and Legends are not supported. Because the catalogue is derived from the installed library rather than hardcoded, call this tool rather than assuming the lists below never change.
 
 #### `summarize_model`, `summarize_view`, `count_by_type`, and `list_orphan_elements`
 
@@ -1423,7 +1424,7 @@ Parameters:
 
 Returns counts for added nodes, added connections, relocated containment connections, skipped relationships, and remaining unused relationships. Coverage views created or reused by the tool are marked with the `mcp:relationship_coverage_view=true` property.
 
-A view is recognized as the generated coverage view by that marker property, or by an exact match against the `coverage_view_name` you passed on this call — never by its name merely containing the word `coverage`. Your own "Data Coverage Analysis" view is laid out, banded, and validated exactly like any other authored view. The marker survives a native `archi` round trip; the Open Group exchange format (`archimate`) does not preserve view properties at all, so after an exchange reload pass the same `coverage_view_name` to have the view re-adopted and re-marked.
+A view is recognized as the generated coverage view by that marker property, or by an exact match against the `coverage_view_name` you passed on this call — never by its name merely containing the word `coverage`. Your own "Data Coverage Analysis" view is laid out, banded, and validated exactly like any other authored view. The marker is a view property and survives a round trip through both export formats, native `archi` and Open Group exchange (`archimate`), so a reloaded coverage view is recognized without passing `coverage_view_name` again. (Releases pinned to pyArchimate 1.12 dropped view properties from exchange exports; a file exported by one of those has lost the marker, so pass the same `coverage_view_name` once to have that view re-adopted and re-marked.)
 
 Notes in a coverage view are left where they are, and a note connector never consumes a pair row — only real relationships do.
 
@@ -1435,7 +1436,9 @@ With the default `layered_by_type` strategy, views spanning two or more ArchiMat
 
 Reposition all existing nodes in a view using a non-overlapping layout. The layout also nests Aggregation/Composition members inside visible Grouping nodes, creates missing group member nodes when a group is visible, estimates relationship label bounds, increases spacing for long labels, and adds bendpoints to reduce label overlap with nodes and other labels.
 
-Where several routed connections end up running along the same horizontal or vertical corridor, the layout separates them by ~10px so they read as distinct lines instead of one heavy band. The separation never moves a line onto a node it was routed around, and never takes a connection off its node's centerline, so routes stay orthogonal and keep their clearance.
+After placing the nodes, the layout routes every connection with pyArchimate's router — the same one [`auto_route_view`](#auto_route_view) uses, so the two tools draw connections identically. Routes are orthogonal, go around nodes rather than through them, and connections that would share a corridor are spread apart. A route ends off the node's centre, inside the node's span, and relies on Archi's **orthogonal anchor** connection setting to be drawn straight into the node edge; with Archi's default chopbox anchor that last stretch is drawn as a short diagonal. Every view is routed, however dense, except the generated coverage view, which keeps straight lines because it is validator scaffolding rather than a diagram to read.
+
+Routing time grows faster than the view: on a chain of Associations, about 0.1 s at 43 nodes, 1 s at 60 nodes / 90 connections, and several seconds at 200 nodes (see the engine table below).
 
 Diagram notes ([`add_note_to_view`](#add_note_to_view)) are annotations of one specific spot, so both engines treat them as fixed: layout places the element nodes around them and leaves note coordinates alone, and never wraps a note in a layer band. A note nested inside a group keeps its offset within that group, so it travels with the group. Routing does treat a note as an obstacle — a line is drawn around a note rather than through it — because a route crossing a note is as unreadable as one crossing an element. Since layout will not move element nodes out from under a note, place notes in free space.
 
@@ -1466,6 +1469,18 @@ Response:
 - **`summary` (default)** returns the view's identity, `properties`, `metadata`, `node_count`, `connection_count`, and a `bounds` box (`{x, y, width, height}`, or `null` for an empty view) describing the canvas the layout consumed — enough to place a note in free space afterwards.
 - **`full`** adds `nodes` (each with `x`/`y`/`width`/`height`) and `connections`. A laid-out view of 34 nodes and 60 connections is several thousand tokens of geometry, and the usual next action is to lay out the next view or export, so ask for it only when you need per-node coordinates.
 
+Both shapes also report the routing outcome in `routing`:
+
+| Field | Meaning |
+| --- | --- |
+| `router` | `pyarchimate`, or `none` for the generated coverage view (straight lines). |
+| `reason` | `coverage_view` when `router` is `none`, else `null`. |
+| `connection_count` | Connections in the view. |
+| `routed_count` (summary) / `routed_connection_ids` (full) | Connections the router drew. |
+| `skipped_connection_ids` | Connections it could not route. They are drawn straight, possibly through a node. |
+| `warning_count` (summary) / `warnings` (full) | The router's own messages, verbatim in `full`. "Node clearance relaxed to 0" is common in a tight layout and harmless. |
+| `error` | `null`, or why the router failed. The node placement is kept, every connection is left straight, and the message says so. |
+
 Both shapes report the layer band outcome directly, so you never have to infer it by diffing view properties against your request:
 
 | Field | Meaning |
@@ -1491,7 +1506,7 @@ Errors: `ViewNotFoundError`, `ModelOperationError`.
 
 `layout_engine` selects the **node placement** algorithm for that one call. It is not a model setting and not a session default: it is never stored on the model or the view, never serialized, and therefore never appears in an `archi` or `archimate` export or in Archi's Properties tab. Two calls on the same view with different engines are independent, and the second fully overwrites the first.
 
-Connection routing is **not** part of the choice. The MCP's own routing — obstacle-map A* with clearance-aware anchors, dogleg fallback, dense-view straight-line simplification — runs after placement under both engines.
+Connection routing is **not** part of the choice: pyArchimate's router runs after placement under both engines.
 
 - **`internal`** (default): the MCP's deterministic ArchiMate-aware layout. Requires no external tools. Everything described above applies.
 - **`pyarchimate`**: pyArchimate's own coarse-grid placement — one fixed algorithm, deliberately much simpler. It places nodes on a fixed grid and does nothing else.
@@ -1517,21 +1532,22 @@ What `pyarchimate` gives up:
 
 Upstream's layer classifier is naive substring matching and puts nine of the 63 supported element types in the wrong band: `SystemSoftware`, `Artifact`, `Path`, `Equipment`, `Facility` and `Material` fall into a catch-all bucket instead of Technology; `Contract` and `Representation` instead of Business; and `ImplementationEvent` is treated as Business. It also collapses Motivation, Strategy, Implementation, Physical, Grouping and Junction into a single bucket — four bands total, not one per layer.
 
-**The suitability guard.** Upstream places nodes on a fixed grid without ever reading their width or height, so it has no collision detection: it is overlap-free only while every node fits inside one grid cell (240 px today). A node one pixel over that budget produces overlapping rectangles, and upstream still reports success with no warnings. Because an agent caller cannot see the diagram, the server checks first and **refuses** rather than returning a corrupt view as a success. The check uses each top-level node's full subtree bounding box.
+**Grid size.** The server places with a 160 px grid cell, set explicitly rather than taken from pyArchimate (whose default changed from 240 to 80 in 2.x). A node larger than one cell widens its whole column or row to enough whole cells to keep a 40 px gap, so wide nodes and grown Groupings no longer overlap their neighbours. A default 160x80 node is one of them: it takes two columns (320 px) and one row (160 px).
 
-*What a refusal leaves behind.* The guard runs before any **placement** is written, so the view is never left half laid out — no node is ever moved to a grid position and then abandoned. It does **not** run before the shared prologue. On a view that needs repair, the prologue has already nested Grouping members and grown the Grouping to fit them, and those are real coordinate changes that survive the refusal. Measured: on a flat view the refusal changes nothing at all; on a view with a Grouping whose three members were still loose, the refusal left the members nested and the Grouping resized from 160x80 to 720x180. The prologue is idempotent, so an immediately repeated call changes nothing further. If you need the view untouched, do not call `auto_layout_view` at all.
+**The suitability guard.** Upstream places only top-level nodes and sizes each column and row from the node's own rectangle. A child node that sticks out past its parent's edge is invisible to that sizing and can land on a neighbour, and upstream still reports success with no warnings. Because an agent caller cannot see the diagram, the server checks first and **refuses** such a view rather than returning a corrupt one as a success. This only happens with imported content: a Grouping is grown around its members before placement, so the case is a child of a non-Grouping parent (a Device inside a Node, say) or a nested note that was dragged past the parent's edge in Archi.
+
+*What a refusal leaves behind.* The guard runs before any **placement** is written, so the view is never left half laid out — no node is ever moved to a grid position and then abandoned. It does **not** run before the shared prologue. On a view that needs repair, the prologue may already have nested Grouping members, grown the Grouping to fit them and normalized node sizes, and those changes survive the refusal. The prologue is idempotent, so an immediately repeated call changes nothing further. If you need the view untouched, do not call `auto_layout_view` at all.
 
 **Performance — measure before you choose it.** The placement step itself is a few times faster (0.073 ms vs 0.264 ms on a 43-node view), but a call to `auto_layout_view` is dominated by the shared routing epilogue, which runs under both engines. The end-to-end result therefore depends on how much work the resulting geometry gives the router, and it can go either way:
 
 | View (chain of Associations, no Grouping) | `internal` | `pyarchimate` |
 | --- | --- | --- |
-| 43 nodes / 42 connections — below the dense gate, so routing really runs | 50.7 ms | 157.9 ms (**3.1x slower**) |
-| 120 nodes / 119 connections — past the dense gate | 2.3 ms | 0.8 ms (3.0x faster) |
-| 200 nodes / 199 connections — past the dense gate | 5.3 ms | 1.3 ms (4.2x faster) |
+| 43 nodes / 42 connections | 77 ms | 115 ms (1.5x slower) |
+| 200 nodes / 199 connections | 9.9 s | 3.1 s (3.2x faster) |
 
-Below the dense-routing threshold, `pyarchimate`'s airier placement gives the router *more* work, not less (30 of 42 connections routed instead of 25, over longer corridors), so the call gets slower overall. Past the threshold bendpoints are stripped, routing is nearly free, and the placement difference finally shows through. Treat speed as a property of your view, not of the engine.
+Measured on pyArchimate 2.3.0 with every connection routed. On the 43-node view `pyarchimate`'s airier placement gives the router more canvas to search; on the 200-node chain, `internal`'s compact wrapped lanes are the harder routing problem. Treat speed as a property of your view, not of the engine.
 
-Use `pyarchimate` for: flat views whose nodes all fit a 240x240 cell (the default 160x80 node size qualifies), with no Groupings and no need for layer bands; very large generated views past the dense-routing threshold, where the placement cost dominates; and as a fast second-opinion placement to eyeball with `render_view_to_svg_file`. For anything with a Grouping, anything wanting ArchiMate lanes or bands, and anything with wide nodes, `internal` is better — and on a mid-density view it is also faster.
+Use `pyarchimate` for: views with no need for layer bands or ArchiMate lane order; very large generated views, where its sparser grid is quicker to route; and as a fast second-opinion placement to eyeball with `render_view_to_svg_file`. It now accepts wide nodes and Groupings without overlap, but for anything wanting ArchiMate lanes or bands, or connected nodes aligned to each other, `internal` is better — and on a mid-density view it is also faster.
 
 The former optional `graphviz` engine was removed in an earlier release and is not coming back; requesting it returns an error naming the supported engines.
 
@@ -1582,19 +1598,17 @@ Nodes with `element_id: null` are diagram-only: here, the layer bands, with real
       { "element_name": "Customer", "element_type": "BusinessActor",
         "parent_node_id": null, "x": 20, "y": 20, "width": 160, "height": 80 },
       { "element_name": "Handle Payment", "element_type": "BusinessProcess",
-        "parent_node_id": null, "x": 260, "y": 20, "width": 160, "height": 80 },
+        "parent_node_id": null, "x": 340, "y": 20, "width": 160, "height": 80 },
       { "element_name": "Payment Engine", "element_type": "ApplicationComponent",
-        "parent_node_id": null, "x": 20, "y": 500, "width": 160, "height": 80 }
+        "parent_node_id": null, "x": 20, "y": 340, "width": 160, "height": 80 }
     ]
   }
 }
 ```
 
-No band nodes, nothing nested, and coordinates snapped to the 240 px grid — the row pitch is 240 for an 80 px node, so the diagram is airier than `internal`. Connections are still routed by the MCP.
+No band nodes, nothing nested, and coordinates snapped to the 160 px grid. Each 160 px-wide node takes two columns, so the column pitch is 320; upstream also leaves an empty row between its layer buckets, which is why the Application node lands two rows down. The diagram is airier than `internal`. Connections are still routed by the MCP.
 
-**3. The guard — a valid engine on an unsuitable view.** Two things commonly trip it: a node added with an explicit oversize, and a `Grouping` that the layout has grown to hold its members.
-
-The simplest reproduction is a single wide node. Add one with `add_node_to_view(view_id, element_id, width=300, height=90)`, then:
+**3. The guard — a valid engine on an unsuitable view.** A child node sticking out of its parent's rectangle. Views built through this server do not produce one; an imported Archi file can. Here a `SystemSoftware` node nested in a `Node` extends 160 px past the Node's right edge:
 
 ```json
 {
@@ -1606,16 +1620,16 @@ The simplest reproduction is a single wide node. Add one with `add_node_to_view(
 ```json
 {
   "status": "error",
-  "message": "Layout engine 'pyarchimate' cannot lay out view 'Payments Domain': 1 node(s) exceed the upstream 240px grid cell. The upstream engine has no collision detection and would overlap them. Use layout_engine=\"internal\" (the default) for this view.",
+  "message": "Layout engine 'pyarchimate' cannot lay out view 'Hosting': 1 node(s) have child nodes outside their own rectangle. The upstream engine sizes its grid from each node's own box and would overlap them with their neighbours. Use layout_engine=\"internal\" (the default) for this view.",
   "error": {
     "code": "ModelOperationError",
     "details": {
-      "grid_size": 240,
-      "oversized_nodes": [
-        { "node_id": "id-667bc25df45a46a3b2ef63c51cd5defe",
-          "element_id": "id-557ad8b999e9498c8097c319e02cf418",
-          "element_name": "Customer Relationship Mgmt",
-          "width": 300.0, "height": 90.0 }
+      "protruding_nodes": [
+        { "node_id": "id-796c424c43054e99ab80f5a0c33750ec",
+          "element_id": "id-0a0e27b41003410282274fe2d3dd3eb0",
+          "element_name": "Kubernetes Cluster",
+          "bounds": { "x": 40.0, "y": 40.0, "w": 200.0, "h": 120.0 },
+          "subtree_bounds": { "x": 40.0, "y": 40.0, "w": 360.0, "h": 120.0 } }
       ],
       "remedy": "internal"
     }
@@ -1623,32 +1637,7 @@ The simplest reproduction is a single wide node. Add one with `add_node_to_view(
 }
 ```
 
-A `Grouping` trips it without anyone asking for an odd size. A Grouping with three `Composition` members is grown to 720x180 by the shared prologue, which is already three cells wide:
-
-```json
-{
-  "status": "error",
-  "message": "Layout engine 'pyarchimate' cannot lay out view 'Payments Domain': 2 node(s) exceed the upstream 240px grid cell. The upstream engine has no collision detection and would overlap them. Use layout_engine=\"internal\" (the default) for this view.",
-  "error": {
-    "code": "ModelOperationError",
-    "details": {
-      "grid_size": 240,
-      "oversized_nodes": [
-        { "node_id": "id-b1ab5bbf63db4f2586ce6d2c42c2879e",
-          "element_id": "id-f2f7e173deb54d2c8f03de3227beee85",
-          "element_name": "Payments Domain", "width": 720.0, "height": 180.0 },
-        { "node_id": "id-1fc9a839075247449224d10b0a6b783e",
-          "element_id": "id-124cd581a4684b94a256d1370f2e1a1a",
-          "element_name": "Customer Relationship Mgmt",
-          "width": 300.0, "height": 90.0 }
-      ],
-      "remedy": "internal"
-    }
-  }
-}
-```
-
-The exact width scales with the member count, so expect a different number, not these literal pixels. In practice **a view with any non-trivial Grouping is refused**, which is the honest summary of when this engine is usable at all. Retry the same call with `"layout_engine": "internal"` and it lays out normally — no placement was written, though see *What a refusal leaves behind* above for what the prologue may already have repaired.
+`bounds` is the node's own rectangle and `subtree_bounds` covers it and every descendant; the difference is the protrusion. Retry the same call with `"layout_engine": "internal"` and it lays out normally — no placement was written, though see *What a refusal leaves behind* above for what the prologue may already have repaired. Alternatively, move the child back inside its parent in Archi.
 
 **4. An invalid engine name — did-you-mean suggestions.**
 
@@ -1734,6 +1723,52 @@ Both views hold the same three elements and come out placed differently in one c
 ```
 
 Layout is deterministic and idempotent under both engines, so the comparison is stable and repeatable.
+
+#### `auto_route_view`
+
+Re-route every connection of one view with **pyArchimate's router** (`auto_route`), leaving every node exactly where it is. Use it on a view whose placement you want to keep — one you tuned by hand or imported from Archi — when only the connection paths need work. `auto_layout_view` cannot do that: it always re-places the nodes before routing.
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `view_id` | string | required | View whose connections to route. |
+| `detail` | string | `"summary"` | `"summary"` or `"full"`; `"full"` adds `routed_connection_ids`. |
+
+What it does and does not touch:
+
+- **Nodes never move or resize.** That is checked after the call, not assumed; if a node did move, the view is restored and the call fails.
+- **Every routed connection's bendpoints are replaced**, including bendpoints you placed by hand. A connection pyArchimate could not route keeps the bendpoints it had and is listed in `skipped_connection_ids`.
+- **Notes stay put and are obstacles**: routes go around them.
+- **Nodes that contain other nodes are not obstacles** — Groupings, layer bands, a Node holding a Device — because their members' connections have to get in and out. Nested nodes themselves are obstacles at their real position on the canvas.
+- **On a router failure the view is restored exactly** and the call returns an error, so a view is never left half re-routed.
+
+It is the same router `auto_layout_view` runs after placement, so laying out a view and then calling `auto_route_view` changes nothing. Repeating `auto_route_view` on an unchanged view reproduces the same routes. Routing time grows faster than the view: about 1 s at 60 nodes / 90 connections, several seconds at 200 nodes.
+
+```json
+{ "view_id": "id-10c655c596da4d0b8bc9a1dd763ba3d2" }
+```
+
+```json
+{
+  "status": "success",
+  "message": "Routed 2 of 2 connection(s) with pyArchimate auto_route.",
+  "data": {
+    "view_id": "id-10c655c596da4d0b8bc9a1dd763ba3d2",
+    "view_name": "Payment Overview",
+    "connection_count": 2,
+    "skipped_connection_ids": [],
+    "warnings": [
+      "auto_route: connection id-e268133a42e44d93bc89cb5ee20f750a routed with node clearance relaxed to 0",
+      "auto_route: connection id-ae0249dcc815496e81c7e38b71cf7392 routed with node clearance relaxed to 0"
+    ],
+    "routed_count": 2,
+    "skipped_count": 0
+  }
+}
+```
+
+`warnings` are pyArchimate's own messages, passed through unchanged. "Node clearance relaxed to 0" means the route was found by letting it run right along a node edge — common in a tight layout and harmless. "Orthogonal fallback applied" and "still crosses a node" mean that connection's route is a compromise worth looking at with [`render_view_to_svg_file`](#render_view_to_svg_file).
+
+Errors: an unknown `view_id` returns `ViewNotFoundError` and leaves the model unchanged; an unknown `detail`, or a router failure, returns `ModelOperationError`.
 
 #### `render_view_to_svg_file`
 
@@ -2161,7 +2196,7 @@ Confirm the server itself is fine by talking to it directly:
 npx @modelcontextprotocol/inspector uvx mcp-archimate
 ```
 
-If the Inspector lists 45 tools, the server is working and the problem is in the
+If the Inspector lists 46 tools, the server is working and the problem is in the
 client configuration.
 
 ### The Server Seems To Hang When I Run It

@@ -6,7 +6,7 @@ name = "mcp-archimate"
 dynamic = ["version"]
 description = "Model Context Protocol server for ArchiMate enterprise architecture modeling"
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 dependencies = [
     # Explicit lower/upper range, NOT a three-part `~=`: `~=1.21.1` capped the
     # project at 1.21.2 and froze the SDK for eight months. The `<2` ceiling is
@@ -15,13 +15,14 @@ dependencies = [
     # The `[cli]` extra is intentionally NOT a runtime dependency: this server
     # imports only FastMCP and ToolAnnotations. See [dependency-groups].dev.
     "mcp>=1.28.1,<2.0.0",
-    # Deliberately a three-part `~=` (i.e. 1.12.x only), unlike `mcp` above:
+    # Deliberately a three-part `~=` (i.e. 2.4.x only), unlike `mcp` above:
     # layout.py depends on pyArchimate's *internal* layout surface
-    # (ObstacleMap, RoutingConfig, Rectangle from pyArchimate.view.layout),
-    # which carries no stability guarantee, and model_manager.py is written
-    # throughout against 1.1x adapter patterns. Every minor bump therefore
-    # gets an evaluation task rather than arriving silently.
-    "pyArchimate~=1.12.0",
+    # (LayoutConfig, RoutingConfig, auto_layout and auto_route from
+    # pyArchimate.view.layout), which carries
+    # no stability guarantee. Every minor bump therefore gets an evaluation
+    # task rather than arriving silently (1.12 -> 2.3 was ARC-065,
+    # 2.3 -> 2.4 was ARC-066).
+    "pyArchimate~=2.4.0",
     "pydantic>=2.11.0,<3.0.0",
     "lxml>=6.1.0,<7.0.0",
 ]
@@ -43,7 +44,6 @@ classifiers = [
     "Intended Audience :: Information Technology",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3 :: Only",
-    "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
@@ -52,10 +52,10 @@ classifiers = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/byrondelgado/mcp-archimate"
-Repository = "https://github.com/byrondelgado/mcp-archimate"
-Issues = "https://github.com/byrondelgado/mcp-archimate/issues"
-Changelog = "https://github.com/byrondelgado/mcp-archimate/blob/main/CHANGELOG.md"
+Homepage = "https://github.com/pyArchimate/mcp-archimate"
+Repository = "https://github.com/pyArchimate/mcp-archimate"
+Issues = "https://github.com/pyArchimate/mcp-archimate/issues"
+Changelog = "https://github.com/pyArchimate/mcp-archimate/blob/main/CHANGELOG.md"
 
 [project.scripts]
 mcp-archimate = "pyarchimate_mcp_server.server:main"
@@ -98,7 +98,7 @@ addopts = "-v --tb=short"
 
 [tool.ruff]
 line-length = 88
-target-version = "py310"
+target-version = "py311"
 
 [tool.ruff.lint]
 select = [

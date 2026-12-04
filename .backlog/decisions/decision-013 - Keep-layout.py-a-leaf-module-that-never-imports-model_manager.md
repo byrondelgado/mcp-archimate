@@ -50,7 +50,7 @@ as such, rather than mixed with improvements.
   seam: they let non-layout code keep calling a shared helper without importing
   `layout` everywhere, and they are why the split holds.
 - `layout.py` is where the pyArchimate **internal** layout imports live
-  (`ObstacleMap`, `Rectangle`, `RoutingConfig`), which concentrates the
+  (`LayoutConfig`, `RoutingConfig`, `auto_layout`, `auto_route`), which concentrates the
   version-fragile surface in one file. That is deliberate, and it is what makes
   the tight pin in decision-006 auditable.
 - `model_manager.py` is still large. Splitting it further is reasonable future
