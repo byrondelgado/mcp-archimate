@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-07T16:31:29Z'
-updated_date: '2026-12-07T16:32:38Z'
+updated_date: '2026-12-07T16:33:27Z'
 labels: []
 dependencies: []
 priority: high
@@ -47,6 +47,8 @@ ruff check + format clean. Suite 237/237 on 3.11, 3.12, 3.13 with -W error::Depr
 Routes: _build_large_fixture_model at 3/8/20 stacks, both engines: node geometry and bendpoints hash-identical on 2.4.0, 2.4.1 and 2.5.0, deterministic across runs; timings equal (20 stacks: 2.6 s internal, 0.9 s pyarchimate).
 SVG: on 2.4 each layer band fell through to the element renderer (#808080 fill + BusinessActor icon path); 2.5 draws a #d9d9d9 group frame. New test test_rendered_svg_draws_layer_bands_as_plain_group_frames passes on 2.5 and fails on 2.4.0 with "band drawn with a notation icon".
 README names no pyArchimate version, so nothing to change there.
+
+Committed 6ed3ebc on branch pyArchimate2.5.x; PR #3 (base main).
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
