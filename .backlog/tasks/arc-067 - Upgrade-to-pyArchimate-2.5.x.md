@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-07T16:31:29Z'
-updated_date: '2026-12-07T16:33:27Z'
+updated_date: '2026-12-07T16:34:29Z'
 labels: []
 dependencies: []
 priority: high
@@ -49,6 +49,8 @@ SVG: on 2.4 each layer band fell through to the element renderer (#808080 fill +
 README names no pyArchimate version, so nothing to change there.
 
 Committed 6ed3ebc on branch pyArchimate2.5.x; PR #3 (base main).
+
+Upstream: opened byrondelgado/mcp-archimate#10 (base dev), stacked on #9 and #8 (merge those first); same branch as PR #3, also carries the fork's Release 0.9.0 commit, called out in the PR body.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
