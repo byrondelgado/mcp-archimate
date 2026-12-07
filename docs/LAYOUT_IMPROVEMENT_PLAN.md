@@ -430,6 +430,14 @@ This document captures the layout direction for the MCP ArchiMate server. It is 
 > Fewer excess crossings on every fixture, for at most ~20% more time on small
 > views and ~1–2% on the large ones. It does not move the large-view numbers
 > ARC-065.08 is about.
+>
+> **Status update (2026-12-07, pyArchimate 2.5.0, ARC-067).** No measurement
+> changed. On the large fixture (`_build_large_fixture_model`, 3, 8 and 20
+> stacks) both engines give byte-identical node geometry and bendpoints on
+> 2.4.0, 2.4.1 and 2.5.0, and `auto_layout_view` takes the same time (20
+> stacks: 2.6 s `internal`, 0.9 s `pyarchimate`). The 2.4.1 and 2.5.0 routing
+> changes are refactors with no effect on routes. The only rendering difference
+> is in SVG: layer bands are now drawn as group frames.
 
 ## Current Problem Statement
 

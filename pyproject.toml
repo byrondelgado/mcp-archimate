@@ -15,14 +15,14 @@ dependencies = [
     # The `[cli]` extra is intentionally NOT a runtime dependency: this server
     # imports only FastMCP and ToolAnnotations. See [dependency-groups].dev.
     "mcp>=1.28.1,<2.0.0",
-    # Deliberately a three-part `~=` (i.e. 2.4.x only), unlike `mcp` above:
+    # Deliberately a three-part `~=` (i.e. 2.5.x only), unlike `mcp` above:
     # layout.py depends on pyArchimate's *internal* layout surface
     # (LayoutConfig, RoutingConfig, auto_layout and auto_route from
     # pyArchimate.view.layout), which carries
     # no stability guarantee. Every minor bump therefore gets an evaluation
     # task rather than arriving silently (1.12 -> 2.3 was ARC-065,
-    # 2.3 -> 2.4 was ARC-066).
-    "pyArchimate~=2.4.0",
+    # 2.3 -> 2.4 was ARC-066, 2.4 -> 2.5 was ARC-067).
+    "pyArchimate~=2.5.0",
     "pydantic>=2.11.0,<3.0.0",
     "lxml>=6.1.0,<7.0.0",
 ]

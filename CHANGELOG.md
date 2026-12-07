@@ -5,6 +5,22 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- **pyArchimate 2.5.x.** The pin moves from `pyArchimate~=2.4.0` to
+  `pyArchimate~=2.5.0`, still limited to one minor series. Layouts and
+  connection routes are unchanged from 2.4: both layout engines produce the
+  same placement and the same bendpoints.
+
+### Fixed
+
+- **`render_view_to_svg_file` draws layer bands as plain group frames.** With
+  pyArchimate 2.4 each band was drawn as a dark-grey box with a stray Business
+  Actor icon in its corner; pyArchimate 2.5 renders it as a light-grey Archi
+  group with its label. The `.archimate` exports were never affected.
+
 ## [0.9.0] - 2026-12-04
 
 Upgrade to pyArchimate 2.4.

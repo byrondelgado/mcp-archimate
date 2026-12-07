@@ -668,7 +668,7 @@ dev = [
 requires-dist = [
     { name = "lxml", specifier = ">=6.1.0,<7.0.0" },
     { name = "mcp", specifier = ">=1.28.1,<2.0.0" },
-    { name = "pyarchimate", specifier = "~=2.4.0" },
+    { name = "pyarchimate", specifier = "~=2.5.0" },
     { name = "pydantic", specifier = ">=2.11.0,<3.0.0" },
 ]
 
@@ -864,7 +864,7 @@ wheels = [
 
 [[package]]
 name = "pyarchimate"
-version = "2.4.0"
+version = "2.5.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "lxml" },
@@ -872,9 +872,9 @@ dependencies = [
     { name = "pillow" },
     { name = "requests" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/76/6e/4150c7eee4ce9a92f90e5db4168ed8c8fd137993cb3bea79448d8ece252d/pyarchimate-2.4.0.tar.gz", hash = "sha256:b1d55913d3a5ecb60d46c53e462610c36de41b028a855308b313d4f9df5b1e1b", size = 228167, upload-time = "2026-12-04T16:17:51.282Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/1e/3c/093e0120033cd461538b67b0dd874bbfad02670961fd99c503622a8eb0bc/pyarchimate-2.5.0.tar.gz", hash = "sha256:868c5476edef4231a4e99cd882cdc2421c4cd043c6f47c9e80315bb46674a898", size = 241390, upload-time = "2026-12-07T16:03:25.957Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/bf/7f/eb0c12acd3db76e0536dc6ea0152feda8304bd7ed2e66ab49c205b3a487d/pyarchimate-2.4.0-py3-none-any.whl", hash = "sha256:7de6871a0ee55812ad78257b355aa504b5f02dd6d5ca92174a29c72e0e850d2c", size = 249094, upload-time = "2026-12-04T16:17:49.944Z" },
+    { url = "https://files.pythonhosted.org/packages/1a/ee/4d3e6e6b760adf4a254046f58c619e1fdba4e3efdddbbbe66882000a5671/pyarchimate-2.5.0-py3-none-any.whl", hash = "sha256:6962877fa03f3bdadb5780d87dff7c59973d60727bf49873429b348bbb621f5e", size = 265072, upload-time = "2026-12-07T16:03:24.118Z" },
 ]
 
 [[package]]

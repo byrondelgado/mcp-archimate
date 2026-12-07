@@ -48,7 +48,7 @@ The server currently manages one active model per server process. Creating or lo
 The project's runtime dependencies are:
 
 - `mcp` (>= 1.28.1, < 2.0.0)
-- `pyArchimate` (2.4.x)
+- `pyArchimate` (2.5.x)
 - `pydantic`
 - `lxml`
 
@@ -783,7 +783,7 @@ Returns `data.is_valid`, `data.invalid_connection_ids`, `data.invalid_node_ids`,
 
 Errors: `ModelNotFoundError`.
 
-Note for existing users: since pyArchimate 1.12.x (the pin is now 2.4.x), the underlying orphan-connection check actually reports results. Earlier 1.11.x releases could not, so `validate_model` was effectively always valid on that dimension. A model that carries orphan visual connections — typically hand-edited or produced by another tool — may now report `is_valid: false` where it previously reported `true`. The same result feeds `build_quality_report`, `inspect_active_model`, the `pyarchimate://activemodel/validation` resource, and the export quality gate, so such a model can now be blocked by `quality_gate="strict"`. Models built through this server's own tools are unaffected: deleting an element or relationship also removes its view nodes and connections.
+Note for existing users: since pyArchimate 1.12.x (the pin is now 2.5.x), the underlying orphan-connection check actually reports results. Earlier 1.11.x releases could not, so `validate_model` was effectively always valid on that dimension. A model that carries orphan visual connections — typically hand-edited or produced by another tool — may now report `is_valid: false` where it previously reported `true`. The same result feeds `build_quality_report`, `inspect_active_model`, the `pyarchimate://activemodel/validation` resource, and the export quality gate, so such a model can now be blocked by `quality_gate="strict"`. Models built through this server's own tools are unaffected: deleting an element or relationship also removes its view nodes and connections.
 
 #### `validate_semantics`
 
@@ -878,7 +878,7 @@ Returns `data.element_types_by_category`, `data.relationship_types`, `data.viewp
 
 Both namespaces are accepted, and they **overlap without either containing the other**: `capability`, `migration`, `organization`, `physical`, `stakeholder`, `strategy` and `technology` appear in both, while `business` is a slug only and `business_process_cooperation` is an Archi id only. There is no rule of thumb that gets this right — a plausible-looking name such as `business_process` is in neither list. Read the value from this tool rather than inferring it from a viewpoint's English name. Invalid values are rejected before the view is created or changed, and the error returns the same two catalogues in `error.details`.
 
-The catalogue exposed by the MCP with the currently pinned pyArchimate 2.4.x contains 63 element types and 11 relationship types. It covers ArchiMate concepts used in Archi's Strategy, Business, Application, Technology, Motivation, Implementation, Other, Relations, and Views model tree folders. Diagram-only Archi annotations are not ArchiMate model concepts and are not in this catalogue: Notes are supported as *visual* view annotations through [`add_note_to_view`](#add_note_to_view) rather than as a type you can pass to `add_element`, and Legends are not supported. Because the catalogue is derived from the installed library rather than hardcoded, call this tool rather than assuming the lists below never change.
+The catalogue exposed by the MCP with the currently pinned pyArchimate 2.5.x contains 63 element types and 11 relationship types. It covers ArchiMate concepts used in Archi's Strategy, Business, Application, Technology, Motivation, Implementation, Other, Relations, and Views model tree folders. Diagram-only Archi annotations are not ArchiMate model concepts and are not in this catalogue: Notes are supported as *visual* view annotations through [`add_note_to_view`](#add_note_to_view) rather than as a type you can pass to `add_element`, and Legends are not supported. Because the catalogue is derived from the installed library rather than hardcoded, call this tool rather than assuming the lists below never change.
 
 #### `summarize_model`, `summarize_view`, `count_by_type`, and `list_orphan_elements`
 

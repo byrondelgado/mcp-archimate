@@ -213,6 +213,36 @@ def test_rendered_svg_is_well_formed_and_labels_every_element_node(
     assert "Influence (++)" in labels
 
 
+def test_rendered_svg_draws_layer_bands_as_plain_group_frames(tmp_path, monkeypatch):
+    # A layer band is a diagram-only Archi Group (cat "Container"): no concept,
+    # so no ArchiMate notation icon. pyArchimate up to 2.4 fell through to its
+    # element renderer and stamped a BusinessActor stick figure into every band;
+    # 2.5 draws a Container as a group frame. Pins that upstream fix.
+    manager = _laid_out_fixture(monkeypatch)
+    view = manager.list_views()[0]
+    band_labels = {
+        node.label for node in view.nodes if getattr(node, "cat", None) == "Container"
+    }
+    assert {"Business", "Application"} <= band_labels
+    target = tmp_path / "overview.svg"
+
+    asyncio.run(view_tools.render_view_to_svg_file(view.uuid, str(target)))
+
+    band_groups = [
+        group
+        for group in _svg_root(target).iter(f"{SVG_NS}g")
+        if group.get("class") == "node"
+        and any(
+            child.tag == f"{SVG_NS}text" and child.text in band_labels
+            for child in group
+        )
+    ]
+    assert len(band_groups) == len(band_labels)
+    for group in band_groups:
+        own_shapes = [child.tag for child in group if child.tag != f"{SVG_NS}g"]
+        assert f"{SVG_NS}path" not in own_shapes, "band drawn with a notation icon"
+
+
 def test_rendered_svg_carries_layout_engine_bendpoints(tmp_path, monkeypatch):
     manager = _laid_out_fixture(monkeypatch)
     view = manager.list_views()[0]

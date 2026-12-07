@@ -1,6 +1,6 @@
 ---
-updated_date: '2026-12-04T16:58:19Z'
-title: Pin pyArchimate to one minor series (2.4.x) but give the MCP SDK a range
+updated_date: '2026-12-07T16:31:53Z'
+title: Pin pyArchimate to one minor series (2.5.x) but give the MCP SDK a range
 date: '2026-07-27T21:38:00Z'
 id: decision-006
 status: accepted
@@ -36,6 +36,14 @@ deprecates `LayoutConfig.algorithm` / `routing_style`, which the MCP never sets.
 Routes still differ from 2.3, which is exactly what the evaluation exists to look
 at; the default was kept on measured evidence (fewer crossings at near-equal
 routing time).
+
+The 2.4 → 2.5 evaluation (ARC-067, 2026-12-07) was quiet again: no imported
+symbol moved, no existing test changed, and placement and routes for both layout
+engines are byte-identical to 2.4.0 (2.4.1 in between was a refactor-only patch).
+2.5 adds a jArchi bridge the MCP does not use and moves Archi bendpoint
+encoding into `helpers.diagram`. The one user-visible difference is the SVG
+renderer, which now draws `Container` nodes (the MCP's layer bands) as group
+frames instead of falling through to the element renderer; a test pins it.
 <!-- SECTION:CONTEXT:END -->
 ## Decision
 <!-- SECTION:DECISION:BEGIN -->
@@ -45,9 +53,9 @@ routing time).
   ceiling follows upstream's own v1/v2 branch split at 1.25.0: v2 renames
   `FastMCP` to `MCPServer` and moves low-level `Server` handlers to constructor
   parameters. Do not reintroduce the three-part shape.
-- **`pyArchimate~=2.4.0`** — three-part, 2.4.x only. Every minor bump earns an
+- **`pyArchimate~=2.5.0`** — three-part, 2.5.x only. Every minor bump earns an
   evaluation task (as 1.11.2 did in ARC-012, 1.12.0 in ARC-028, 2.3.0 in
-  ARC-065 and 2.4.0 in ARC-066) rather than arriving silently.
+  ARC-065, 2.4.0 in ARC-066 and 2.5.0 in ARC-067) rather than arriving silently.
 - **`pydantic>=2.11.0,<3.0.0`** and **`lxml>=6.1.0,<7.0.0`** — ranges to the next
   major, the ordinary case.
 - **`requires-python` follows pyArchimate's floor** (`>=3.11` since 2.x), together
