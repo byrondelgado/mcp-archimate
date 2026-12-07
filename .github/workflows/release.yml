@@ -77,7 +77,7 @@ jobs:
         run: |
           uv venv /tmp/verify
           uv pip install --python /tmp/verify/bin/python dist/*.whl
-          uv run python scripts/smoke_test_mcp.py /tmp/verify/bin/mcp-archimate --expect-tools 45
+          uv run python scripts/smoke_test_mcp.py /tmp/verify/bin/mcp-archimate --expect-tools 46
 
       - uses: actions/upload-artifact@v7
         with:

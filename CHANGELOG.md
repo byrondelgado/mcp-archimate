@@ -5,6 +5,101 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- **pyArchimate 2.5.x.** The pin moves from `pyArchimate~=2.4.0` to
+  `pyArchimate~=2.5.0`, still limited to one minor series. Layouts and
+  connection routes are unchanged from 2.4: both layout engines produce the
+  same placement and the same bendpoints.
+
+### Fixed
+
+- **`render_view_to_svg_file` draws layer bands as plain group frames.** With
+  pyArchimate 2.4 each band was drawn as a dark-grey box with a stray Business
+  Actor icon in its corner; pyArchimate 2.5 renders it as a light-grey Archi
+  group with its label. The `.archimate` exports were never affected.
+
+## [0.9.0] - 2026-12-04
+
+Upgrade to pyArchimate 2.4.
+
+**Breaking, twice:** Python 3.11 is now the minimum; and a refused
+`layout_engine="pyarchimate"` layout reports `error.details.protruding_nodes`
+instead of `error.details.oversized_nodes`. See Changed.
+
+### Added
+
+- **`auto_route_view`** re-routes every connection of one view with
+  pyArchimate's own router (`auto_route`, usable since pyArchimate 2.3) and never
+  moves or resizes a node. Use it to recompute connection paths on a view whose
+  placement you want to keep — hand-tuned or imported from Archi — which
+  `auto_layout_view` cannot do because it always re-places nodes first. It
+  replaces the bendpoints of every connection it routes; a connection
+  pyArchimate cannot route keeps its bendpoints and is listed in
+  `skipped_connection_ids`. Notes stay put and are routed around. On a router
+  failure the view is restored exactly. The tool count is now 46.
+- **`auto_layout_view` reports its routing outcome** in a new `routing` field
+  (both detail levels): router, routed count (ids under `detail="full"`),
+  `skipped_connection_ids`, warning count (the warnings themselves under
+  `full`) and `error`.
+
+### Changed
+
+- **pyArchimate 2.4.x, and Python 3.11 or later.** The pin moves from
+  `pyArchimate~=1.12.0` to `pyArchimate~=2.4.0`, still deliberately limited to
+  one minor series because the server uses pyArchimate's internal layout
+  module. pyArchimate 2.x requires Python 3.11, so Python 3.10 is no longer
+  supported; CI covers 3.11 to 3.13.
+- **Fewer connection crossings.** pyArchimate 2.4's router untangles edge
+  fans, removes avoidable double crossings and spreads close parallel
+  segments after routing, so routes from `auto_layout_view` and
+  `auto_route_view` differ from 2.3 wherever a crossing could be avoided. On
+  the 200-node chain fixture excess crossings drop from 1,645 to 1,094 and
+  double crossings from 410 to 234; routing time is unchanged on large views
+  and up to ~20% slower on small ones.
+- **The `pyarchimate` layout engine accepts wide nodes and Groupings.**
+  pyArchimate 2.3 widens a grid column or row for a node larger than one cell,
+  so such views no longer overlap and are no longer refused. The grid is now
+  fixed by the server at 160px rather than inherited from pyArchimate, whose
+  default moved from 240px to 80px in 2.x and would have left too little room
+  to route between nodes. The engine still refuses one case: a view where a
+  child node sticks out of its parent's rectangle (only possible in imported
+  content), which upstream placement cannot see. **Breaking for callers that
+  read the refusal details:** they are now in `error.details.protruding_nodes`
+  (each with the node's own `bounds` and its `subtree_bounds`) instead of
+  `error.details.oversized_nodes`, and `error.details.remedy` is `"internal"`.
+- **Exchange (`archimate`) exports keep view properties.** The pyArchimate 2.x
+  writer declares them, so they are no longer stripped. View properties
+  survive an exchange round trip, including the marker that identifies the
+  generated coverage view: after reloading an
+  exchange file, the coverage view is recognized again without passing
+  `coverage_view_name`. Files exported by earlier versions still lack it.
+- **`auto_layout_view` routes connections with pyArchimate's router**, the same
+  one `auto_route_view` uses, instead of the MCP's own. Compared on identical
+  placements, it never drew a line through a node on any test view (the old
+  router did so 10 to 747 times, mostly via connections it left straight) and
+  stacks far fewer connections in one corridor. Routes end off the node centre
+  and rely on Archi's **orthogonal anchor** connection setting to meet the node
+  edge squarely; with Archi's default chopbox anchor the last stretch is drawn
+  diagonally.
+- **Dense views are routed too.** They used to keep straight lines, which Archi
+  drew straight through nodes. Their labels are still simplified. The generated
+  coverage view still keeps straight lines.
+- **A routing failure no longer fails the layout.** The node placement is kept,
+  connections are left straight, and the reason is in `routing.error` and the
+  message.
+
+### Known limitations
+
+- **Routing large views is slow**: about 1 s at 60 nodes / 90 connections,
+  10 s at 200 nodes and 26 s at 300 nodes, growing faster than the view. Large
+  generated views may approach client timeouts.
+- **A Grouping's connections to its own nested members are now routed**, where
+  the old router left them straight. pyArchimate's SVG rendering hides them;
+  Archi may draw them.
+
 ## [0.8.0] - 2026-07-28
 
 Every change here comes from a field report covering two models built end to end
