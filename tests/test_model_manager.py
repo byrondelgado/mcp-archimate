@@ -1852,6 +1852,36 @@ def test_auto_layout_all_views_accepts_the_pyarchimate_engine():
         assert _overlapping_node_pairs(view) == []
 
 
+def test_pyarchimate_engine_owns_crossing_ordering_and_it_cuts_crossings(
+    monkeypatch,
+):
+    """The engine sets upstream's 2.6 crossing ordering explicitly, and it pays.
+
+    Same rule as the grid size: the value is the MCP's, not an inherited
+    upstream default. Measured on the 8-stack fixture: 111 crossings
+    with input order, 96 with crossing-aware ordering (decision-003).
+    """
+    from pyArchimate.view.layout import LayoutConfig, crossing_summary
+
+    assert layout_module.pyarchimate_layout_config().crossing_ordering is True
+
+    def crossings_with(*, ordering):
+        monkeypatch.setattr(
+            layout_module,
+            "pyarchimate_layout_config",
+            lambda: LayoutConfig(
+                grid_size=layout_module.PYARCHIMATE_GRID_SIZE,
+                crossing_ordering=ordering,
+            ),
+        )
+        manager, view = _build_large_fixture_model(stacks=8)
+        manager.auto_layout_view(view.uuid, layout_engine="pyarchimate")
+        assert _overlapping_node_pairs(view) == []
+        return crossing_summary(view).total
+
+    assert crossings_with(ordering=True) < crossings_with(ordering=False)
+
+
 def test_create_model_from_spec_forwards_the_per_view_layout_engine():
     manager = ArchimateModelManager()
 

@@ -702,6 +702,10 @@ def layout_nodes_by_type(  # noqa: PLR0913, PLR0917
 
 
 PYARCHIMATE_GRID_SIZE = 160.0
+# Upstream crossing-aware ordering inside each layer band (pyArchimate 2.6,
+# feature 022). Owned here like the grid size, never inherited: it changes
+# which column every node lands in. See decision-003 for the measurements.
+PYARCHIMATE_CROSSING_ORDERING = True
 
 
 def pyarchimate_layout_config() -> LayoutConfig:
@@ -715,8 +719,18 @@ def pyarchimate_layout_config() -> LayoutConfig:
     160px nodes, narrower than two 25px routing clearances, so no route
     could pass between neighbours). A default 160x80 node takes two
     columns and one row at 160. See decision-003.
+
+    `crossing_ordering` is set explicitly for the same reason: since
+    pyArchimate 2.6 it defaults to True and reorders nodes inside each
+    layer band to cut straight-line crossings. Upstream keeps the input
+    order whenever reordering scores no better, and the reordering only
+    permutes top-level nodes among grid cells, so the protrusion guard
+    and the subtree-translation argument behind it are unaffected.
     """
-    return LayoutConfig(grid_size=PYARCHIMATE_GRID_SIZE)
+    return LayoutConfig(
+        grid_size=PYARCHIMATE_GRID_SIZE,
+        crossing_ordering=PYARCHIMATE_CROSSING_ORDERING,
+    )
 
 
 def pyarchimate_grid_size() -> float:

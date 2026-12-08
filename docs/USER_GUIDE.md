@@ -48,7 +48,7 @@ The server currently manages one active model per server process. Creating or lo
 The project's runtime dependencies are:
 
 - `mcp` (>= 1.28.1, < 2.0.0)
-- `pyArchimate` (2.5.x)
+- `pyArchimate` (2.6.x)
 - `pydantic`
 - `lxml`
 
@@ -783,7 +783,7 @@ Returns `data.is_valid`, `data.invalid_connection_ids`, `data.invalid_node_ids`,
 
 Errors: `ModelNotFoundError`.
 
-Note for existing users: since pyArchimate 1.12.x (the pin is now 2.5.x), the underlying orphan-connection check actually reports results. Earlier 1.11.x releases could not, so `validate_model` was effectively always valid on that dimension. A model that carries orphan visual connections — typically hand-edited or produced by another tool — may now report `is_valid: false` where it previously reported `true`. The same result feeds `build_quality_report`, `inspect_active_model`, the `pyarchimate://activemodel/validation` resource, and the export quality gate, so such a model can now be blocked by `quality_gate="strict"`. Models built through this server's own tools are unaffected: deleting an element or relationship also removes its view nodes and connections.
+Note for existing users: since pyArchimate 1.12.x (the pin is now 2.6.x), the underlying orphan-connection check actually reports results. Earlier 1.11.x releases could not, so `validate_model` was effectively always valid on that dimension. A model that carries orphan visual connections — typically hand-edited or produced by another tool — may now report `is_valid: false` where it previously reported `true`. The same result feeds `build_quality_report`, `inspect_active_model`, the `pyarchimate://activemodel/validation` resource, and the export quality gate, so such a model can now be blocked by `quality_gate="strict"`. Models built through this server's own tools are unaffected: deleting an element or relationship also removes its view nodes and connections.
 
 #### `validate_semantics`
 
@@ -878,7 +878,7 @@ Returns `data.element_types_by_category`, `data.relationship_types`, `data.viewp
 
 Both namespaces are accepted, and they **overlap without either containing the other**: `capability`, `migration`, `organization`, `physical`, `stakeholder`, `strategy` and `technology` appear in both, while `business` is a slug only and `business_process_cooperation` is an Archi id only. There is no rule of thumb that gets this right — a plausible-looking name such as `business_process` is in neither list. Read the value from this tool rather than inferring it from a viewpoint's English name. Invalid values are rejected before the view is created or changed, and the error returns the same two catalogues in `error.details`.
 
-The catalogue exposed by the MCP with the currently pinned pyArchimate 2.5.x contains 63 element types and 11 relationship types. It covers ArchiMate concepts used in Archi's Strategy, Business, Application, Technology, Motivation, Implementation, Other, Relations, and Views model tree folders. Diagram-only Archi annotations are not ArchiMate model concepts and are not in this catalogue: Notes are supported as *visual* view annotations through [`add_note_to_view`](#add_note_to_view) rather than as a type you can pass to `add_element`, and Legends are not supported. Because the catalogue is derived from the installed library rather than hardcoded, call this tool rather than assuming the lists below never change.
+The catalogue exposed by the MCP with the currently pinned pyArchimate 2.6.x contains 63 element types and 11 relationship types. It covers ArchiMate concepts used in Archi's Strategy, Business, Application, Technology, Motivation, Implementation, Other, Relations, and Views model tree folders. Diagram-only Archi annotations are not ArchiMate model concepts and are not in this catalogue: Notes are supported as *visual* view annotations through [`add_note_to_view`](#add_note_to_view) rather than as a type you can pass to `add_element`, and Legends are not supported. Because the catalogue is derived from the installed library rather than hardcoded, call this tool rather than assuming the lists below never change.
 
 #### `summarize_model`, `summarize_view`, `count_by_type`, and `list_orphan_elements`
 
@@ -1509,7 +1509,7 @@ Errors: `ViewNotFoundError`, `ModelOperationError`.
 Connection routing is **not** part of the choice: pyArchimate's router runs after placement under both engines.
 
 - **`internal`** (default): the MCP's deterministic ArchiMate-aware layout. Requires no external tools. Everything described above applies.
-- **`pyarchimate`**: pyArchimate's own coarse-grid placement — one fixed algorithm, deliberately much simpler. It places nodes on a fixed grid and does nothing else.
+- **`pyarchimate`**: pyArchimate's own coarse-grid placement — one fixed algorithm, deliberately much simpler. It places nodes on a fixed grid, reordering the nodes inside each of its layer buckets to cut connection crossings, and does nothing else.
 
 Both engines are deterministic and idempotent: laying the same view out twice with the same engine reproduces the same coordinates, so the comparison workflow below is stable.
 
@@ -1523,7 +1523,7 @@ What `pyarchimate` gives up:
 | `layer_bands` | applied | **never applied** |
 | ArchiMate semantic lane order | applied | **lost** — see the misclassified types below |
 | Lane wrapping at 1,600px | applied | **lost** (upstream has a fixed 8-column cap) |
-| Barycenter alignment of connected nodes | applied | **lost** (insertion order, no connectivity awareness) |
+| Barycenter alignment of connected nodes | applied | **lost** (upstream reorders each layer bucket to cut crossings instead) |
 | Label-aware gap widening | applied | **lost** — connection labels can collide with nodes |
 | Data-node alignment to `Access` sources | applied | **lost** |
 | Connection routing | applied | **applied** (identical) |
@@ -1533,6 +1533,8 @@ What `pyarchimate` gives up:
 Upstream's layer classifier is naive substring matching and puts nine of the 63 supported element types in the wrong band: `SystemSoftware`, `Artifact`, `Path`, `Equipment`, `Facility` and `Material` fall into a catch-all bucket instead of Technology; `Contract` and `Representation` instead of Business; and `ImplementationEvent` is treated as Business. It also collapses Motivation, Strategy, Implementation, Physical, Grouping and Junction into a single bucket — four bands total, not one per layer.
 
 **Grid size.** The server places with a 160 px grid cell, set explicitly rather than taken from pyArchimate (whose default changed from 240 to 80 in 2.x). A node larger than one cell widens its whole column or row to enough whole cells to keep a 40 px gap, so wide nodes and grown Groupings no longer overlap their neighbours. A default 160x80 node is one of them: it takes two columns (320 px) and one row (160 px).
+
+**Crossing-aware ordering.** Since pyArchimate 2.6 the upstream placement reorders the nodes inside each layer bucket so that connected nodes line up and fewer connections cross; the server turns this on explicitly. Upstream keeps the original order whenever reordering scores no better. On the 8- and 20-stack test fixtures it cut crossings by 14% and 28% and total route length by 12% and 16%, at the cost of 18% and 33% more bends. The `internal` engine is unaffected.
 
 **The suitability guard.** Upstream places only top-level nodes and sizes each column and row from the node's own rectangle. A child node that sticks out past its parent's edge is invisible to that sizing and can land on a neighbour, and upstream still reports success with no warnings. Because an agent caller cannot see the diagram, the server checks first and **refuses** such a view rather than returning a corrupt one as a success. This only happens with imported content: a Grouping is grown around its members before placement, so the case is a child of a non-Grouping parent (a Device inside a Node, say) or a nested note that was dragged past the parent's edge in Archi.
 

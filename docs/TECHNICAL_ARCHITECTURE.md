@@ -38,7 +38,7 @@ The server is a single-process FastMCP application. It manages one active `pyArc
 
 ## pyArchimate Usage
 
-The implementation is pinned to the `pyArchimate~=2.5.0` API (2.x requires Python 3.11+). The pin is deliberately a three-part `~=` (2.5.x only), unlike the `mcp` range: `layout.py` imports pyArchimate's *internal* layout surface (`LayoutConfig`, `RoutingConfig`, `auto_layout`, `auto_route` from `pyArchimate.view.layout`), which carries no stability guarantee, so every minor bump earns an evaluation task rather than arriving silently.
+The implementation is pinned to the `pyArchimate~=2.6.0` API (2.x requires Python 3.11+). The pin is deliberately a three-part `~=` (2.6.x only), unlike the `mcp` range: `layout.py` imports pyArchimate's *internal* layout surface (`LayoutConfig`, `RoutingConfig`, `auto_layout`, `auto_route` from `pyArchimate.view.layout`), which carries no stability guarantee, so every minor bump earns an evaluation task rather than arriving silently.
 
 The manager uses these API patterns:
 

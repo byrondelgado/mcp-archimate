@@ -9,6 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Upgraded to pyArchimate 2.6** (pin `~=2.6.0`). Two upstream layout changes
+  reach the server:
+  - Connection routing (both layout engines) gains a final pass that slides a
+    route end along its node edge when it would run on top of another route.
+    On larger views this leaves fewer overlapping line segments, with the same
+    number of crossings.
+  - `layout_engine="pyarchimate"` now reorders the nodes inside each of its
+    layer buckets to cut connection crossings (upstream's new crossing-aware
+    ordering, set explicitly by the server). On the test fixtures this removed
+    14–28% of crossings and shortened routes by 12–16%, at the cost of more
+    bends. Coordinates from this engine therefore differ from earlier releases. The
+    default `internal` engine's node placement is unchanged.
 - **pyArchimate 2.5.x.** The pin moves from `pyArchimate~=2.4.0` to
   `pyArchimate~=2.5.0`, still limited to one minor series. Layouts and
   connection routes are unchanged from 2.4: both layout engines produce the

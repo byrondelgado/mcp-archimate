@@ -54,6 +54,15 @@ dataclass default. 160 was chosen over 240 (taller canvas) and 200 (40px between
 default nodes, less than two 25px routing clearances); it relies on 2.x track
 widening and would overlap on 1.12.
 
+The MCP owns `crossing_ordering` the same way (`layout.PYARCHIMATE_CROSSING_ORDERING
+= True`, ARC-070): pyArchimate 2.6 added it, on by default, to reorder nodes
+inside each upstream layer bucket. On the 8- and 20-stack fixtures it cut
+crossings 111 → 96 and 671 → 486 and route length 12% / 16%, for 18% / 33% more
+bends and collinear overlaps 5 → 10 / 10 → 18. Adopted for the crossings. It only
+permutes top-level nodes among cells, so the subtree-translation argument behind
+the suitability guard below still holds. None of this changes the ranking:
+`internal` remains the better diagram and the default.
+
 `_require_pyarchimate_layout_is_safe` refuses, **before any placement write**,
 any view where a top-level node's *subtree* sticks out of the node's own
 rectangle (`error.details.protruding_nodes`) — the one case 2.x still overlaps.

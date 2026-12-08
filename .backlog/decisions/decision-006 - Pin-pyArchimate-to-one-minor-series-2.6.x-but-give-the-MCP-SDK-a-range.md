@@ -1,6 +1,6 @@
 ---
-updated_date: '2026-12-07T16:31:53Z'
-title: Pin pyArchimate to one minor series (2.5.x) but give the MCP SDK a range
+updated_date: '2026-12-08T19:51:10Z'
+title: Pin pyArchimate to one minor series (2.6.x) but give the MCP SDK a range
 date: '2026-07-27T21:38:00Z'
 id: decision-006
 status: accepted
@@ -44,6 +44,14 @@ engines are byte-identical to 2.4.0 (2.4.1 in between was a refactor-only patch)
 encoding into `helpers.diagram`. The one user-visible difference is the SVG
 renderer, which now draws `Container` nodes (the MCP's layer bands) as group
 frames instead of falling through to the element renderer; a test pins it.
+
+The 2.5 → 2.6 evaluation (ARC-070, 2026-12-08) was the first since 2.3 to change
+output. No imported symbol moved. Upstream feature 022 adds a final routing
+stage (`separate_overlapping_ends`) that changes `internal` routes on larger
+views (fewer collinear overlaps, same crossings), and a `crossing_ordering`
+placement option, on by default, that changes `pyarchimate` placement. The MCP
+now sets that option explicitly, as it does the grid size; the measurements are
+in decision-003 and `docs/LAYOUT_IMPROVEMENT_PLAN.md`.
 <!-- SECTION:CONTEXT:END -->
 ## Decision
 <!-- SECTION:DECISION:BEGIN -->
@@ -53,9 +61,9 @@ frames instead of falling through to the element renderer; a test pins it.
   ceiling follows upstream's own v1/v2 branch split at 1.25.0: v2 renames
   `FastMCP` to `MCPServer` and moves low-level `Server` handlers to constructor
   parameters. Do not reintroduce the three-part shape.
-- **`pyArchimate~=2.5.0`** — three-part, 2.5.x only. Every minor bump earns an
+- **`pyArchimate~=2.6.0`** — three-part, 2.6.x only. Every minor bump earns an
   evaluation task (as 1.11.2 did in ARC-012, 1.12.0 in ARC-028, 2.3.0 in
-  ARC-065, 2.4.0 in ARC-066 and 2.5.0 in ARC-067) rather than arriving silently.
+  ARC-065, 2.4.0 in ARC-066, 2.5.0 in ARC-067 and 2.6.0 in ARC-070) rather than arriving silently.
 - **`pydantic>=2.11.0,<3.0.0`** and **`lxml>=6.1.0,<7.0.0`** — ranges to the next
   major, the ordinary case.
 - **`requires-python` follows pyArchimate's floor** (`>=3.11` since 2.x), together

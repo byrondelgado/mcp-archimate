@@ -438,6 +438,31 @@ This document captures the layout direction for the MCP ArchiMate server. It is 
 > stacks: 2.6 s `internal`, 0.9 s `pyarchimate`). The 2.4.1 and 2.5.0 routing
 > changes are refactors with no effect on routes. The only rendering difference
 > is in SVG: layer bands are now drawn as group frames.
+>
+> **Status update (2026-12-08, pyArchimate 2.6.0, ARC-070).** Two upstream
+> changes reach the MCP, both from upstream feature 022. Measured on the large
+> fixture (3, 8, 20 stacks), scored with 2.6's `crossing_summary` on native
+> exports from each version:
+>
+> - **Routing, both engines:** a new last `auto_route` stage,
+>   `separate_overlapping_ends`, slides a route end along its node edge when its
+>   first run lies on another route's line. `internal` placement is unchanged;
+>   its routes change at 8 and 20 stacks with the same crossings and bends,
+>   collinear overlaps 8 → 3 and 102 → 92, length −0.2% / −0.05%. With input
+>   ordering, `pyarchimate` routes are byte-identical to 2.5.0.
+> - **Placement, `pyarchimate` only:** `LayoutConfig.crossing_ordering` (default
+>   `True`) reorders nodes inside each upstream layer bucket. The MCP sets it
+>   explicitly (`PYARCHIMATE_CROSSING_ORDERING = True`), like the grid size.
+>
+>   | stacks | crossings | bends | length | overlaps | time |
+>   | ---: | ---: | ---: | ---: | ---: | ---: |
+>   | 3 | 5 → 5 | 34 → 34 | 14,138 → 14,138 | 0 → 0 | = |
+>   | 8 | 111 → 96 | 134 → 158 | 46,615 → 41,107 | 5 → 10 | 123 → 118 ms |
+>   | 20 | 671 → 486 | 374 → 496 | 157,465 → 132,807 | 10 → 18 | 863 → 599 ms |
+>
+>   Fewer crossings and shorter routes, paid for in bends and a few more
+>   collinear overlaps. Adopted because crossings are the metric the engine
+>   comparison has always led with; `internal` stays the default (decision-003).
 
 ## Current Problem Statement
 
