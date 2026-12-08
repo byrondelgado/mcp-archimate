@@ -70,7 +70,9 @@ Workflow:
    can only be drawn after both endpoint elements are visible nodes.
 5. Lay out diagrams with `auto_layout_view` (default strategy
    `layered_by_type`) or run `ensure_all_relationships_in_views` to
-   guarantee Archi Validator coverage.
+   guarantee Archi Validator coverage. To re-route connections on a
+   view whose node placement should stay as it is, use
+   `auto_route_view` instead: it never moves a node.
 6. Persist work with `export_model_to_file` (writes a `.archimate`
    file) or `export_model_content` (returns XML).
 
